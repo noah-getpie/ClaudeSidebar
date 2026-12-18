@@ -1,0 +1,124 @@
+{
+  "name": "super-pinned",
+  "version": "0.2.0",
+  "description": "A Running dashboard beside the chat: your sessions, their helper agents with live run-time gauges, token use, context, PRs and plan usage limits.",
+  "author": {
+    "name": "noah-getpie"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/noah-getpie/ClaudeSidebar",
+  "repository": "https://github.com/noah-getpie/ClaudeSidebar",
+  "keywords": [
+    "dashboard",
+    "sidebar",
+    "agents",
+    "usage"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "colorScheme": {
+      "type": "string",
+      "title": "Color scheme",
+      "description": "The panel's colors: ember (green, orange, red), ocean, forest, sunset, neon or mono. Any color below, if set, overrides its part of the scheme.",
+      "options": [
+        "ember",
+        "ocean",
+        "forest",
+        "sunset",
+        "neon",
+        "mono"
+      ],
+      "default": "ember"
+    },
+    "sessionCards": {
+      "type": "number",
+      "title": "Session cards",
+      "description": "How many sessions get a card: running ones first, newest first (1 to 6).",
+      "default": 3
+    },
+    "helpersPerSession": {
+      "type": "number",
+      "title": "Helpers per session",
+      "description": "How many helper cards each session shows (1 to 12).",
+      "default": 6
+    },
+    "refreshSeconds": {
+      "type": "number",
+      "title": "Refresh every (seconds)",
+      "description": "How often sessions and helpers are read again (5 to 300).",
+      "default": 10
+    },
+    "orangeAfterMinutes": {
+      "type": "number",
+      "title": "Orange after (minutes)",
+      "description": "A running helper turns from the fresh color to the warm color after this long.",
+      "default": 10
+    },
+    "redAfterMinutes": {
+      "type": "number",
+      "title": "Red after (minutes)",
+      "description": "A running helper turns to the hot color after this long; its ring fills over this time.",
+      "default": 15
+    },
+    "openOnStart": {
+      "type": "boolean",
+      "title": "Open the panel when a session starts",
+      "description": "Off: open it yourself with /super-pinned.",
+      "default": true
+    },
+    "showOverview": {
+      "type": "boolean",
+      "title": "Show the overview",
+      "description": "Open sessions by status, helpers running, and output over the last 12 hours.",
+      "default": true
+    },
+    "showUsageLimits": {
+      "type": "boolean",
+      "title": "Show usage limits",
+      "description": "Your plan's 5-hour and weekly limits, with reset times.",
+      "default": true
+    },
+    "showPullRequests": {
+      "type": "boolean",
+      "title": "Show pull requests",
+      "description": "Each session's PR state, checks and review, read with the gh command.",
+      "default": true
+    },
+    "exportToICloud": {
+      "type": "boolean",
+      "title": "Export for a phone widget",
+      "description": "Every 30 seconds, write a small snapshot.json to iCloud Drive/ClaudeRunning for a phone widget to read.",
+      "default": false
+    },
+    "freshColor": {
+      "type": "string",
+      "title": "Fresh run color",
+      "description": "Optional hex color, like #ff8a2b, for a helper still under the orange mark. Blank follows the color scheme.",
+      "default": ""
+    },
+    "warmColor": {
+      "type": "string",
+      "title": "Warm run color",
+      "description": "Optional hex color, like #ff8a2b, past the orange mark; also used for output tokens and open PRs. Blank follows the color scheme.",
+      "default": ""
+    },
+    "hotColor": {
+      "type": "string",
+      "title": "Hot run color",
+      "description": "Optional hex color, like #ff8a2b, past the red mark; also used for failures. Blank follows the color scheme.",
+      "default": ""
+    },
+    "contextColor": {
+      "type": "string",
+      "title": "Context color",
+      "description": "Optional hex color, like #ff8a2b, for context-window figures and meters. Blank follows the color scheme.",
+      "default": ""
+    },
+    "toolsColor": {
+      "type": "string",
+      "title": "Tool calls color",
+      "description": "Optional hex color, like #ff8a2b, for tool-call figures and meters. Blank follows the color scheme.",
+      "default": ""
+    }
+  }
+}

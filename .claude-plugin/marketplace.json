@@ -1,0 +1,5 @@
+{
+  "name": "claude-sidebar",
+  "owner": { "name": "noah-getpie" },
+  "plugins": [{ "name": "super-pinned", "source": "./" }]
+}
