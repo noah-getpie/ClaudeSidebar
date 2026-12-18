@@ -15,11 +15,11 @@ Copy the block below into any Claude Code session, in the desktop app or a termi
 ```text
 Install and set up the Claude Sidebar dashboard from github.com/noah-getpie/ClaudeSidebar for me.
 
-1. Check what it uses: whether /usr/bin/python3 exists, and whether the gh command is installed and signed in (run `gh auth status`). Tell me in one line what's missing. Neither is required: without python3 there are no token, context or helper stats, and without gh no pull-request details.
+1. Check what it uses: whether Python 3 runs (on macOS `/usr/bin/python3 --version`, on Windows `py -3 --version`), and whether the gh command is installed and signed in (run `gh auth status`). Tell me in one line what's missing. Neither is required: without python3 there are no token, context or helper stats, and without gh no pull-request details.
 2. Ask me three questions, one at a time, each with its default first:
    - Color scheme: ember (default), ocean, forest, sunset, neon or mono.
    - How many session cards to show: 3 (default), anywhere from 1 to 6.
-   - Export a snapshot for a phone widget to iCloud Drive: no (default) or yes.
+   - Export a snapshot for a phone widget to iCloud Drive: no (default) or yes. On Windows this needs iCloud for Windows with iCloud Drive turned on.
 3. Install it with my answers by running this in a shell, filling in the three values:
    claude plugin install super-pinned --marketplace noah-getpie/ClaudeSidebar --config colorScheme=<scheme> --config sessionCards=<number> --config exportToICloud=<true or false>
    If cloning fails (for example, no GitHub SSH key), run it again with --marketplace https://github.com/noah-getpie/ClaudeSidebar.git instead.
@@ -103,14 +103,24 @@ Every scheme color reads at 4.5:1 or better on the panel's card grays and on a r
 
 ## Requirements
 
-- The Claude desktop app's Code tab, on macOS. Gauges and meters are drawn as SVG there; a terminal session gets text bars instead.
-- `python3` at `/usr/bin/python3`, which reads Claude Code's logs on your Mac for tokens, context and helpers.
-- `gh`, signed in, for pull-request details. Without it, PRs show their number only.
+Works on **macOS** and **Windows** (Linux too, without the phone export).
+
+- The Claude desktop app's Code tab. Gauges and meters are drawn as SVG there; a terminal session gets text bars instead.
+- Python 3, which reads Claude Code's logs on your computer for tokens, context and helpers:
+  - macOS: `/usr/bin/python3`, which comes with the Xcode command-line tools (`xcode-select --install`).
+  - Windows: the Python launcher `py`, from [python.org](https://www.python.org/downloads/windows/). The mod tries `py -3` first, then `python` and `python3`. The Microsoft Store's `python` stand-in doesn't count; install the real thing.
+- `gh`, signed in, for pull-request details. Without it, PRs show their number only. On Windows, `winget install GitHub.cli`.
+
+### On Windows
+
+- **Open** buttons hand `claude://` links to Windows' own link handler, so they open the Claude app as on a Mac.
+- Matching sessions to their logs uses PowerShell (`Get-CimInstance`) where a Mac uses `ps`. If that's blocked, the mod falls back to each folder's most recent log.
+- The phone export writes to `%USERPROFILE%\iCloudDrive\ClaudeRunning`, where iCloud for Windows keeps iCloud Drive.
 
 ## What it reads and writes
 
 - **Reads:** your sessions as the desktop app lists them; Claude Code's own logs under `~/.claude/projects`; your plan's usage limits; and, with `gh`, your PRs. Nothing is sent anywhere.
-- **Writes:** a read-position cache at `~/.claude/super-pinned/cache.json`, so each refresh reads only new log lines; and, only with **Export for a phone widget** on, `snapshot.json` in iCloud Drive.
+- **Writes:** a read-position cache at `~/.claude/super-pinned/cache.json` (`%USERPROFILE%\.claude\super-pinned\cache.json` on Windows), so each refresh reads only new log lines; and, only with **Export for a phone widget** on, `snapshot.json` in iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/ClaudeRunning` on a Mac, `%USERPROFILE%\iCloudDrive\ClaudeRunning` on Windows).
 - **Shares work across sessions:** every open session runs the panel, so they share one PR lookup a minute, and one phone export.
 
 ## Test

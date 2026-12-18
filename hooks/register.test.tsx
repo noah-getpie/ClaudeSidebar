@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { SCHEMES, buildExport, chipOf, configure, limitColor, pickBlocks, runtimeColor } from './register'
+import { COMMANDS, SCHEMES, buildExport, chipOf, configure, limitColor, openerFor, pickBlocks, runtimeColor } from './register'
 import type { Export } from './register'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -367,4 +367,46 @@ test('settings pick a color scheme, override single colors and move the threshol
   configure({})
   expect(runtimeColor(0)).toBe(SCHEMES['ember']!.fresh)
   expect(pickBlocks([card('a'), card('b'), card('c'), card('d')])).toHaveLength(3)
+})
+
+test('on Windows it scans with py -3 and exports to iCloud Drive under the profile', { options: { exportToICloud: true } }, async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.store(on, {})
+  mock.env(on, { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\me' })
+  on('command.register', () => ({ value: { command: 'super-pinned' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) =>
+    e.tool === 'list_sessions'
+      ? { value: text(SESSIONS) }
+      : { value: { content: [{ type: 'text', text: 'no self' }], isError: true } },
+  )
+  const ran: string[][] = []
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    // Windows has no /usr/bin/python3: only `py` answers the scan.
+    if (e.argv[0] === '/usr/bin/python3') throw new Error('not found')
+    return run(e.argv[0] === 'py' ? DETAILS : {})
+  })
+  const writes: string[] = []
+  on('fs.write', (_, e) => {
+    writes.push(e.path)
+    return { value: undefined }
+  })
+  on('fs.rename', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(30_000)
+
+  expect(ran.some(argv => argv[0] === 'py' && argv[1] === '-3' && argv[2] === '-I')).toBe(true)
+  // The test runs on any computer, which may read C:/ as relative; the path the mod gives ends the same.
+  expect(writes.some(path => path.endsWith('C:/Users/me/iCloudDrive/ClaudeRunning/.snapshot.json.tmp'))).toBe(true)
+})
+
+test('each computer opens links and runs python its own way', () => {
+  const link = 'claude://claude.ai/epitaxy/local_a'
+  expect(openerFor('mac', link)).toEqual(['/usr/bin/open', link])
+  expect(openerFor('windows', link)).toEqual(['rundll32', 'url.dll,FileProtocolHandler', link])
+  expect(openerFor('linux', link)).toEqual(['xdg-open', link])
+  expect(COMMANDS.windows.python[0]).toEqual(['py', '-3'])
+  expect(COMMANDS.mac.python[0]).toEqual(['/usr/bin/python3'])
 })

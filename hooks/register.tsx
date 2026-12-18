@@ -359,11 +359,17 @@ def scan(path):
 def log_id(sid, pid, folder):
     # The app's id and the log's differ once a session is resumed: the running
     # process names its log in --resume or --session-id.
-    if pid:
+    if pid and pid.isdigit():
         try:
-            args = subprocess.run(['/bin/ps', '-o', 'args=', '-p', pid], capture_output=True,
-                                  text=True, timeout=5).stdout
-            m = re.search(r'--(?:resume|session-id)[= ]([0-9a-fA-F-]{36})', args)
+            if os.name == 'nt':
+                # Windows has no ps: PowerShell reads the process's command line.
+                args = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                                       '(Get-CimInstance Win32_Process -Filter "ProcessId=%s").CommandLine' % pid],
+                                      capture_output=True, text=True, timeout=10).stdout
+            else:
+                args = subprocess.run(['/bin/ps', '-o', 'args=', '-p', pid], capture_output=True,
+                                      text=True, timeout=5).stdout
+            m = re.search(r'--(?:resume|session-id)[= ]"?([0-9a-fA-F-]{36})', args or '')
             if m and os.path.exists(os.path.join(folder, m.group(1) + '.jsonl')):
                 return m.group(1)
         except Exception:
@@ -444,17 +450,56 @@ except Exception:
 print(json.dumps(out))
 `
 
+// Which computer this is: Windows says so in OS; a Mac's home is under /Users.
+export type Platform = 'mac' | 'windows' | 'linux'
+
+async function platform($: Engine): Promise<Platform> {
+  let os: string | undefined
+  let home: string | undefined
+  try {
+    os = await $.env.get('OS')
+    home = await $.env.get('HOME')
+  } catch {
+    // No environment to read: assume a Mac, as the panel first was.
+  }
+  return os === 'Windows_NT' ? 'windows' : home !== undefined && !home.startsWith('/Users/') ? 'linux' : 'mac'
+}
+
+// The commands each computer has, tried in order until one runs.
+export const COMMANDS: Record<Platform, { python: string[][]; gh: string[][] }> = {
+  mac: { python: [['/usr/bin/python3'], ['python3']], gh: [['gh'], ['/opt/homebrew/bin/gh'], ['/usr/local/bin/gh']] },
+  windows: { python: [['py', '-3'], ['python'], ['python3']], gh: [['gh'], ['C:\\Program Files\\GitHub CLI\\gh.exe']] },
+  linux: { python: [['python3'], ['/usr/bin/python3']], gh: [['gh']] },
+}
+
+// A link opens through the computer's own opener: open, the Windows URL handler, or xdg-open.
+export function openerFor(p: Platform, link: string): string[] {
+  if (p === 'windows') return ['rundll32', 'url.dll,FileProtocolHandler', link]
+  if (p === 'linux') return ['xdg-open', link]
+  return ['/usr/bin/open', link]
+}
+
+let python: string[] | undefined
+
 async function refreshDetails($: Engine, cards: Card[]): Promise<void> {
   const args = cards.filter(card => card.cwd !== '').map(card => `${card.id}|${card.pid ?? ''}|${card.cwd}`)
   if (args.length === 0) return
-  try {
-    const out = await $.process.run(['/usr/bin/python3', '-I', '-c', SCAN, ...args], { timeoutMs: 120_000 })
-    if (out.exitCode !== 0) return
-    const found = JSON.parse(out.stdout) as Record<string, Detail>
-    await update($, details, () => found)
-  } catch {
-    // No python or unreadable logs: blocks show without usage.
+  // The first python that runs the scan is kept for the session. On Windows,
+  // `python` may be the Store's stand-in, which fails, so `py -3` comes first.
+  const tries = python !== undefined ? [python] : COMMANDS[await platform($)].python
+  for (const cmd of tries) {
+    try {
+      const out = await $.process.run([...cmd, '-I', '-c', SCAN, ...args], { timeoutMs: 120_000 })
+      if (out.exitCode !== 0) continue
+      const found = JSON.parse(out.stdout) as Record<string, Detail>
+      python = cmd
+      await update($, details, () => found)
+      return
+    } catch {
+      // Not on this computer: try the next.
+    }
   }
+  // No python or unreadable logs: blocks show without usage.
 }
 
 type Check = { conclusion?: string; status?: string; state?: string }
@@ -472,11 +517,16 @@ function checksOf(rollup: Check[] | undefined): PrInfo['checks'] {
 }
 
 async function gh($: Engine, args: string[], cwd: string) {
-  try {
-    return await $.process.run(['gh', ...args], { cwd, timeoutMs: 20_000 })
-  } catch {
-    return await $.process.run(['/opt/homebrew/bin/gh', ...args], { cwd, timeoutMs: 20_000 })
+  const tries = COMMANDS[await platform($)].gh
+  let failure: unknown = new Error('gh not found')
+  for (const cmd of tries) {
+    try {
+      return await $.process.run([...cmd, ...args], { cwd, timeoutMs: 20_000 })
+    } catch (error) {
+      failure = error
+    }
   }
+  throw failure
 }
 
 // Every open session runs this dashboard, so they share one PR lookup a minute
@@ -548,7 +598,13 @@ async function refreshPrs($: Engine): Promise<void> {
 // temp file first, then renamed over the old one, so a reader never meets half.
 const STORE_EXPORT = 'export-shared'
 const EXPORT_EVERY = 30_000
-const EXPORT_DIR = 'Library/Mobile Documents/com~apple~CloudDocs/ClaudeRunning'
+// iCloud Drive's folder on each computer: under Library on a Mac, under the
+// user's profile on Windows (iCloud for Windows). Linux has none.
+const EXPORT_DIR: Record<Platform, string | null> = {
+  mac: 'Library/Mobile Documents/com~apple~CloudDocs/ClaudeRunning',
+  windows: 'iCloudDrive/ClaudeRunning',
+  linux: null,
+}
 const EXPORT_MAX = 20_000
 
 export type ExportHelper = {
@@ -688,8 +744,10 @@ async function exportSnapshot($: Engine): Promise<void> {
   if (last !== undefined && at - last.at < EXPORT_EVERY - 2_000) return
   const claim = await $.store.set(STORE_EXPORT, { at }, { ifVersion: held?.version ?? 0 })
   if (!claim.isSet) return
-  const home = await $.env.get('HOME')
-  if (home === undefined) return
+  const p = await platform($)
+  const sub = EXPORT_DIR[p]
+  const home = p === 'windows' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
+  if (home === undefined || sub === null) return
   const body = JSON.stringify(
     buildExport({
       at,
@@ -700,7 +758,7 @@ async function exportSnapshot($: Engine): Promise<void> {
       since: await read($, workingSince),
     }),
   )
-  const dir = `${home}/${EXPORT_DIR}`
+  const dir = `${home.replace(/\\/g, '/')}/${sub}`
   try {
     await $.fs.write(`${dir}/.snapshot.json.tmp`, body)
     await $.fs.rename(`${dir}/.snapshot.json.tmp`, `${dir}/snapshot.json`)
@@ -709,9 +767,11 @@ async function exportSnapshot($: Engine): Promise<void> {
   }
 }
 
-// claude:// links draw as plain text in a pane, so a press opens them through macOS.
+// claude:// links draw as plain text in a pane, so a press opens them through
+// the computer's own link opener.
 function openSession($: Engine, link: string): void {
-  if (link.startsWith('claude://')) void $.process.run(['/usr/bin/open', link], { timeoutMs: 10_000 })
+  if (!link.startsWith('claude://')) return
+  void platform($).then(p => $.process.run(openerFor(p, link), { timeoutMs: 10_000 }))
 }
 
 type Meter = 'pills' | 'ticks' | 'dots'
@@ -796,7 +856,7 @@ function arcSvg(fraction: number, on: string, off: string, runtime: string, mute
       ticks.push(`<line ${line} stroke="${off}"/>`)
     }
   }
-  const font = 'font-family="-apple-system, system-ui, sans-serif" text-anchor="middle"'
+  const font = 'font-family="-apple-system, system-ui, Segoe UI, sans-serif" text-anchor="middle"'
   const timeSize = runtime.length > 5 ? 18 : 22
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
