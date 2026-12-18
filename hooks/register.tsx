@@ -418,7 +418,9 @@ def log_id(sid, pid, folder):
                                        '(Get-CimInstance Win32_Process -Filter "ProcessId=%s").CommandLine' % pid],
                                       capture_output=True, text=True, timeout=10).stdout
             else:
-                args = subprocess.run(['/bin/ps', '-o', 'args=', '-p', pid], capture_output=True,
+                # The desktop app may pass a session's options in its environment
+                # (--args-from-env), so read the command line with the environment.
+                args = subprocess.run(['/bin/ps', 'eww', '-o', 'command=', '-p', pid], capture_output=True,
                                       text=True, timeout=5).stdout
             m = re.search(r'--(?:resume|session-id)[= ]"?([0-9a-fA-F-]{36})', args or '')
             if m and os.path.exists(os.path.join(folder, m.group(1) + '.jsonl')):
@@ -426,7 +428,14 @@ def log_id(sid, pid, folder):
         except Exception:
             pass
     raw = sid[6:] if sid.startswith('local_') else sid
-    if os.path.exists(os.path.join(folder, raw + '.jsonl')):
+    own = os.path.join(folder, raw + '.jsonl')
+    logs = glob.glob(os.path.join(folder, '*.jsonl'))
+    if os.path.exists(own):
+        # A resumed session writes a newer log than the one named after it. If one
+        # in the same folder was written since, and recently, it is the live one.
+        newest = max(logs, key=os.path.getmtime) if logs else own
+        if newest != own and os.path.getmtime(newest) > os.path.getmtime(own) and now - os.path.getmtime(newest) < 3600:
+            return os.path.basename(newest)[:-6]
         return raw
     # No process named it and the app's id has no log (the session asking, say):
     # the folder's most recently written log is the live one.
