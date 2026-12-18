@@ -8,7 +8,44 @@ A Claude Code mod that adds a **Running** panel beside the chat in the Claude de
 - **Helpers:** each helper agent with a run-time gauge that changes color as it runs (green, then orange after 10 minutes, red after 15), plus its output tokens and tool calls. Running helpers glow, and finished ones go quiet.
 - **Pull requests:** each session's PR state, checks and review, read with the `gh` command.
 
-## Install
+## One-click install: paste this into Claude
+
+Copy the block below into any Claude Code session, in the desktop app or a terminal. Claude checks what's needed, asks you three quick setup questions, installs the dashboard with your answers, and confirms it worked.
+
+```text
+Install and set up the Claude Sidebar dashboard from github.com/noah-getpie/ClaudeSidebar for me.
+
+1. Check what it uses: whether /usr/bin/python3 exists, and whether the gh command is installed and signed in (run `gh auth status`). Tell me in one line what's missing. Neither is required: without python3 there are no token, context or helper stats, and without gh no pull-request details.
+2. Ask me three questions, one at a time, each with its default first:
+   - Color scheme: ember (default), ocean, forest, sunset, neon or mono.
+   - How many session cards to show: 3 (default), anywhere from 1 to 6.
+   - Export a snapshot for a phone widget to iCloud Drive: no (default) or yes.
+3. Install it with my answers by running this in a shell, filling in the three values:
+   claude plugin install super-pinned --marketplace noah-getpie/ClaudeSidebar --config colorScheme=<scheme> --config sessionCards=<number> --config exportToICloud=<true or false>
+   If cloning fails (for example, no GitHub SSH key), run it again with --marketplace https://github.com/noah-getpie/ClaudeSidebar.git instead.
+4. Run `claude plugin list` and confirm that super-pinned@claude-sidebar is listed and enabled. If it isn't, show me the error.
+5. Tell me to start a new session, or restart Claude Code, to see the Running panel beside the chat, and that /super-pinned opens it again if I close it.
+```
+
+## Install by hand
+
+One line in a shell installs it with the default settings:
+
+```bash
+claude plugin install super-pinned --marketplace noah-getpie/ClaudeSidebar
+```
+
+With settings, add any `--config` you like:
+
+```bash
+claude plugin install super-pinned --marketplace noah-getpie/ClaudeSidebar --config colorScheme=ocean --config sessionCards=3
+```
+
+No GitHub SSH key? Use the HTTPS address instead:
+
+```bash
+claude plugin install super-pinned --marketplace https://github.com/noah-getpie/ClaudeSidebar.git
+```
 
 At the prompt of a terminal session:
 
@@ -28,7 +65,13 @@ Answer `y` to add the marketplace, then choose the user scope. The panel opens i
 
 ## Settings
 
-Change these in Claude Code's plugin settings (`/config` in a terminal session). Every value is checked, and a bad one falls back to its default.
+Change these with `/plugin configure super-pinned@claude-sidebar` in a terminal session, or from a shell by piping in only the settings you want to change:
+
+```bash
+echo '{"colorScheme":"sunset","redAfterMinutes":"20"}' | claude plugin configure super-pinned@claude-sidebar --values-stdin
+```
+
+Restart Claude Code afterwards to apply them. Every value is checked, and a bad one falls back to its default.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
