@@ -132,9 +132,10 @@ test('three blocks show status, context, tokens, PRs and helpers', async ($, on)
   expect(await find(/Old pinned/)).toBeUndefined()
 
   // Running is red, done is green.
-  expect(await find(/^● Running/)).toBe('● Running')
-  expect(await find(/^● Done$/)).toBe('● Done')
-  expect(await find(/^● Idle$/)).toBe('● Idle')
+  // Status leads: a filled pill while running; a quiet session folds to one line.
+  expect(await find(/^RUNNING$/)).toBe('RUNNING')
+  expect(await find(/^Done · /)).toBeDefined()
+  expect(await find(/^Idle · /)).toBeDefined()
 
   expect(await find(/^77$/)).toBe('77')
   expect(await find(/^CONTEXT$/)).toBe('CONTEXT')
@@ -142,7 +143,8 @@ test('three blocks show status, context, tokens, PRs and helpers', async ($, on)
   expect(await find(/^43$/)).toBe('43')
   expect(await find(/#692/)).toBe('PULL REQUEST #692')
   expect(await find(/^open$/)).toBe('open')
-  expect(await find(/^merged$/)).toBe('merged')
+  // The done session is folded, so its merged PR stays out of the way.
+  expect(await find(/^merged$/)).toBeUndefined()
   expect(await find(/^failing$/)).toBe('failing')
   expect(await find(/^conflicts$/)).toBe('conflicts')
 
@@ -409,4 +411,42 @@ test('each computer opens links and runs python its own way', () => {
   expect(openerFor('linux', link)).toEqual(['xdg-open', link])
   expect(COMMANDS.windows.python[0]).toEqual(['py', '-3'])
   expect(COMMANDS.mac.python[0]).toEqual(['/usr/bin/python3'])
+})
+
+test('a session waiting on you leads the panel, with an alert and a NEEDS YOU pill', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'super-pinned' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const sessions = SESSIONS.map(one => (one.sessionId === 'local_e' ? { ...one, state: 'needs_input', title: 'Waiting Repo' } : one))
+  on('mcp.call', (_, e) =>
+    e.tool === 'list_sessions'
+      ? { value: text(sessions) }
+      : { value: { content: [{ type: 'text', text: 'no self' }], isError: true } },
+  )
+  on('process.run', (_, e) => run(e.argv[0] === '/usr/bin/python3' ? DETAILS : {}))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(PANE)
+  const find = async (pattern: RegExp) => (await ui.find({ type: 'Text', text: pattern }))?.text
+
+  expect(await find(/needs you$/)).toBe('● Waiting Repo needs you')
+  expect(await find(/^NEEDS YOU$/)).toBe('NEEDS YOU')
+  await ui.unmount()
+})
+
+test('blocks are ordered by urgency: needs you, failed, running, then the rest', () => {
+  const card = (id: string, state: string, at: string) => ({
+    id, title: id, state, live: true, pinned: false, lastActivityAt: at, cwd: '', link: '', prNumber: null, parent: null, pid: null,
+  })
+  configure({ sessionCards: 4 })
+  const picked = pickBlocks([
+    card('run-new', 'working', '2026-12-17T12:00:00Z'),
+    card('idle-newest', 'idle', '2026-12-17T13:00:00Z'),
+    card('asks-old', 'needs_input', '2026-12-10T10:00:00Z'),
+    card('broke', 'failed', '2026-12-11T10:00:00Z'),
+  ])
+  configure({})
+  expect(picked).toEqual(['asks-old', 'broke', 'run-new', 'idle-newest'])
 })

@@ -39,6 +39,7 @@ const R = {
   red: '#ff3b4e',
   orange: '#ff8a2b',
   amber: '#ffc247',
+  ink: '#160e0a', // dark text on a filled status pill: 5.4:1 or better on every scheme's pill
   mutedLive: '#a8a09b', // labels on a tinted, running card: 5.7:1 or better there
   cyan: '#4cc9f0', // context, everywhere: 8.9:1 or better on every card
   violet: '#b18cff', // tool calls, everywhere: 6.5:1 or better on every card
@@ -196,16 +197,22 @@ function toCard(raw: RawSession): Card {
 
 const isRunning = (card: Card) => card.state === 'working' || card.state === 'needs_input'
 
-// The blocks: the most recently active running sessions, newest first. While
-// fewer than three run, the most recently active others fill the rest. A session
-// another one started shows inside its parent's block, not as a block of its own.
+// How urgent a session is, most first: waiting on you, failed, running, the rest.
+export function urgency(card: Card): number {
+  if (card.state === 'needs_input') return 0
+  if (card.state === 'failed') return 1
+  if (card.state === 'working') return 2
+  return 3
+}
+
+// The blocks, most urgent first and newest first within each kind. While fewer
+// than three need attention, the most recently active others fill the rest. A
+// session another one started shows inside its parent's block, not on its own.
 export function pickBlocks(cards: Card[]): string[] {
   const ids = new Set(cards.map(card => card.id))
   const topLevel = cards.filter(card => card.parent === null || !ids.has(card.parent))
-  const newest = (a: Card, b: Card) => b.lastActivityAt.localeCompare(a.lastActivityAt)
-  const running = topLevel.filter(isRunning).sort(newest)
-  const rest = topLevel.filter(card => !isRunning(card)).sort(newest)
-  return [...running, ...rest].slice(0, BLOCKS).map(card => card.id)
+  const order = (a: Card, b: Card) => urgency(a) - urgency(b) || b.lastActivityAt.localeCompare(a.lastActivityAt)
+  return [...topLevel].sort(order).slice(0, BLOCKS).map(card => card.id)
 }
 
 let isRefreshing = false
@@ -873,6 +880,15 @@ function arcSvg(fraction: number, on: string, off: string, runtime: string, mute
   )
 }
 
+// A status dot that breathes while its session is live, so a glance finds it.
+function pulseSvg(color: string): string {
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">` +
+    `<style>.p{animation:pulse 1.8s ease-in-out infinite;transform-origin:8px 8px}@keyframes pulse{0%,100%{opacity:0.35;transform:scale(1)}50%{opacity:0.8;transform:scale(1.5)}}@media (prefers-reduced-motion: reduce){.p{animation:none}}</style>` +
+    `<circle class="p" cx="8" cy="8" r="5" fill="${color}"/><circle cx="8" cy="8" r="4" fill="${color}"/></svg>`
+  )
+}
+
 // A card washed with 7% of a color over the inner-card gray: the way a running
 // helper shows itself, with no outline.
 export function tint(color: string, base = '#1c1c1c', amount = 0.07): string {
@@ -921,7 +937,7 @@ async function refreshUsage($: Engine): Promise<void> {
 export function limitColor(percent: number): string {
   if (percent >= 90) return R.red
   if (percent >= 70) return R.orange
-  return R.text
+  return R.muted
 }
 
 // A limit's bar: a rounded track with the used part filled. It scales to the
@@ -1025,7 +1041,7 @@ export const register: Register = (on, options) => {
     )
 
     // A big number with its unit set small beside it.
-    const figure = (value: string, unit: string, color: string = R.text, size: 'title' | 'heading' = 'title') => (
+    const figure = (value: string, unit: string, color: string = R.text, size: 'title' | 'heading' | 'body' = 'title') => (
       <Box flexDirection="row" alignItems="flex-end">
         <Text color={color} size={size} weight="bold" tabular>
           {value}
@@ -1070,8 +1086,8 @@ export const register: Register = (on, options) => {
 
     const statCell = (key: string, title: string, value: string, unit: string, color: string, bar: RenderChildren) => (
       <Box key={key} flexDirection="column" gap="xs" width="32%">
-        {label(title, color)}
-        {figure(value, unit, color, 'heading')}
+        {label(title)}
+        {figure(value, unit, color, 'body')}
         {bar}
       </Box>
     )
@@ -1323,42 +1339,99 @@ export const register: Register = (on, options) => {
         </Box>
       )
 
+      // The status leads: a filled pill for what wants your eye (needs you, failed,
+      // running), plain gray words for what doesn't. A quiet session folds to one line.
+      const urgent = card.state === 'needs_input' || card.state === 'failed'
+      const active = urgent || card.state === 'working' || live.length > 0
+      const pill = card.state === 'needs_input' ? R.amber : card.state === 'failed' || card.state === 'working' ? R.red : null
+      const pillText = card.state === 'needs_input' ? 'NEEDS YOU' : card.state === 'failed' ? 'FAILED' : 'RUNNING'
+      const ground = card.state === 'needs_input' ? tint(R.amber, R.card, 0.05) : R.card
+      const openButton = card.link !== '' && (
+        <Button key={`open-${card.id}`} plain onPress={() => openSession($, card.link)}>
+          <Text color={R.orange} size={active ? 'body' : 'footnote'} weight="semibold">
+            Open ↗
+          </Text>
+        </Button>
+      )
+
+      if (!active) {
+        return (
+          <Box
+            key={card.id}
+            flexDirection="row"
+            justifyContent="space-between"
+            alignItems="center"
+            gap="sm"
+            paddingX="md"
+            paddingY="sm"
+            backgroundColor={R.card}
+            borderStyle="round"
+            borderColor={R.card}
+          >
+            <Box flexDirection="row" gap="sm" alignItems="center" flexShrink={1}>
+              <Text color={c.color} size="footnote">
+                {c.glyph}
+              </Text>
+              <Text color={R.sub} size="body" weight="semibold" wrap="truncate-end">
+                {card.title}
+              </Text>
+              <Text color={R.muted} size="footnote" tabular>
+                {`${c.label} · ${timing(card)}`}
+              </Text>
+              {d && d.doneToday > 0 && (
+                <Text color={R.muted} size="footnote" tabular>
+                  {`· ${d.doneToday} helpers done today`}
+                </Text>
+              )}
+            </Box>
+            {openButton}
+          </Box>
+        )
+      }
+
       return (
         <Box
           key={card.id}
           flexDirection="column"
           gap="md"
           padding="md"
-          backgroundColor={R.card}
+          backgroundColor={ground}
           borderStyle="round"
-          borderColor={R.card}
+          borderColor={ground}
         >
-          <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
-            <Box flexDirection="column" gap="xs" flexShrink={1}>
-              <Text color={R.text} weight="bold" size="title" wrap="truncate-end">
-                {card.title}
-              </Text>
-              <Box flexDirection="row" gap="sm" alignItems="center" flexWrap="wrap">
-                <Text color={c.color} weight="semibold" size="footnote">
-                  {`${c.glyph} ${c.label}`}
-                </Text>
-                <Text color={R.muted} size="footnote" tabular>
-                  {timing(card)}
-                </Text>
-                {d && d.branch !== '' && d.branch !== 'HEAD' && (
-                  <Text color={R.muted} size="caption" mono wrap="truncate-middle">
-                    {d.branch}
+          <Box flexDirection="column" gap="sm">
+            <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+              <Box flexDirection="row" gap="sm" alignItems="center">
+                {Svg !== undefined && pill !== null && card.state !== 'failed' && (
+                  <Svg source={pulseSvg(pill)} alt="" width={16} height={16} />
+                )}
+                {pill !== null ? (
+                  <Box paddingX="sm" backgroundColor={pill} borderStyle="round" borderColor={pill}>
+                    <Text color={R.ink} size="heading" weight="bold">
+                      {pillText}
+                    </Text>
+                  </Box>
+                ) : (
+                  <Text color={c.color} size="heading" weight="bold">
+                    {`${c.glyph} ${c.label}`}
                   </Text>
                 )}
-              </Box>
-            </Box>
-            {card.link !== '' && (
-              <Button key={`open-${card.id}`} plain onPress={() => openSession($, card.link)}>
-                <Text color={R.orange} size="footnote" weight="semibold">
-                  Open ↗
+                <Text color={R.text} size="body" weight="semibold" tabular>
+                  {timing(card)}
                 </Text>
-              </Button>
-            )}
+              </Box>
+              {openButton}
+            </Box>
+            <Box flexDirection="row" gap="sm" alignItems="flex-end" flexWrap="wrap">
+              <Text color={R.text} weight="bold" size="heading" wrap="truncate-end">
+                {card.title}
+              </Text>
+              {d && d.branch !== '' && d.branch !== 'HEAD' && (
+                <Text color={R.muted} size="caption" mono wrap="truncate-middle">
+                  {d.branch}
+                </Text>
+              )}
+            </Box>
           </Box>
 
           {helpersColumn}
@@ -1407,6 +1480,9 @@ export const register: Register = (on, options) => {
         </Box>
       )
     }
+
+    // Sessions waiting on you lead the panel, whatever cards show below.
+    const waiting = snap.cards.filter(card => card.live && card.state === 'needs_input').slice(0, 4)
 
     // The overview: everything open, not just the three blocks.
     const open = snap.cards.filter(card => card.live)
@@ -1534,6 +1610,33 @@ export const register: Register = (on, options) => {
             {snap.fetchedAt === 0 ? 'Syncing' : `Synced ${ago(at - snap.fetchedAt)} ago`}
           </Text>
         </Box>
+
+        {waiting.length > 0 && (
+          <Box
+            flexDirection="column"
+            gap="xs"
+            paddingX="md"
+            paddingY="sm"
+            backgroundColor={R.amber}
+            borderStyle="round"
+            borderColor={R.amber}
+          >
+            {waiting.map(card => (
+              <Box key={`wait-${card.id}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+                <Text color={R.ink} size="heading" weight="bold" wrap="truncate-end">
+                  {`● ${card.title} needs you`}
+                </Text>
+                {card.link !== '' && (
+                  <Button key={`wait-open-${card.id}`} plain onPress={() => openSession($, card.link)}>
+                    <Text color={R.ink} size="body" weight="bold">
+                      Open ↗
+                    </Text>
+                  </Button>
+                )}
+              </Box>
+            ))}
+          </Box>
+        )}
 
         {CFG.showOverview && overview}
 
