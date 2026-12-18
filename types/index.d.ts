@@ -46,6 +46,10 @@ export type Helper = {
   startedAt: number
   lastAt: number
   usage: Tokens
+  /** What it was asked to do: the start of its first message. */
+  task?: string
+  /** Its latest step: the tool and what it touched. */
+  now?: string
 }
 
 export type Detail = {
@@ -76,6 +80,8 @@ declare module 'claude-code' {
       workingSince: Shaped<Record<string, number>>
       now: number
       usage: Shaped<Usage | null>
+      expandedHelpers: Shaped<string[]>
+      showAllHelpers: Shaped<string[]>
     }
   }
 }

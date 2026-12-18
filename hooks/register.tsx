@@ -23,6 +23,12 @@ const workingSince = atom({ plugin: 'super-pinned', key: 'workingSince' } as con
 })
 const now = atom({ plugin: 'super-pinned', key: 'now' } as const, 0)
 const usage = atom({ plugin: 'super-pinned', key: 'usage' } as const, null as Usage | null, { shape: 'usage-1' })
+// Helpers open one at a time from a compact row; a session shows four rows until asked for all.
+const expandedHelpers = atom({ plugin: 'super-pinned', key: 'expandedHelpers' } as const, [] as string[], { shape: 'open-1' })
+const showAllHelpers = atom({ plugin: 'super-pinned', key: 'showAllHelpers' } as const, [] as string[], { shape: 'all-1' })
+const ROWS_BEFORE_MORE = 4
+
+const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter(one => one !== id) : [...list, id])
 
 // Black ground, warm off-white words. On a helper, green, orange and red say how
 // long it has run; amber asks; done is white and idle gray, so no status color
@@ -302,20 +308,54 @@ def local_day(ts):
     except Exception:
         return today
 
+def step_of(block):
+    # A helper's latest step, in a few words: the tool and what it touched.
+    name = block.get('name') or 'tool'
+    inp = block.get('input') or {}
+    if not isinstance(inp, dict):
+        return name
+    for key in ('description', 'command', 'file_path', 'path', 'pattern', 'url', 'query', 'prompt'):
+        v = inp.get(key)
+        if isinstance(v, str) and v.strip():
+            v = v.strip().splitlines()[0]
+            if key in ('file_path', 'path'):
+                v = os.path.basename(v.rstrip('/\\')) or v
+            return (name + ' \u00b7 ' + v)[:90]
+    return name
+
+def first_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        for b in content:
+            if isinstance(b, dict) and b.get('type') == 'text' and b.get('text'):
+                return b['text']
+    return ''
+
 def scan(path):
     seen.add(path)
     st = os.stat(path)
     c = cache.get(path)
     # A new cache version reads the log again from the top, once.
-    if not c or c.get('off', 0) > st.st_size or c.get('v') != 2:
-        c = {'v': 2, 'off': 0, 'last': '', 'days': {}, 'hours': {}, 'total': zero(), 'ctx': 0, 'maxctx': 0,
-             'model': '', 'branch': ''}
+    if not c or c.get('off', 0) > st.st_size or c.get('v') != 3:
+        c = {'v': 3, 'off': 0, 'last': '', 'days': {}, 'hours': {}, 'total': zero(), 'ctx': 0, 'maxctx': 0,
+             'model': '', 'branch': '', 'task': '', 'now': ''}
     if st.st_size > c['off']:
         with open(path, 'rb') as f:
             f.seek(c['off'])
             data = f.read()
         end = data.rfind(b'\n') + 1
         for line in data[:end].split(b'\n'):
+            # The task a helper was given is its log's first user message.
+            if not c['task'] and b'"type":"user"' in line and b'"usage"' not in line:
+                try:
+                    u = json.loads(line)
+                    if u.get('type') == 'user' and isinstance(u.get('message'), dict):
+                        t = first_text(u['message'].get('content')).strip()
+                        if t and not t.startswith('<'):
+                            c['task'] = ' '.join(t.split())[:280]
+                except Exception:
+                    pass
             if b'"usage"' not in line:
                 continue
             try:
@@ -327,7 +367,11 @@ def scan(path):
                 continue
             day = local_day(d.get('timestamp', ''))
             bucket = c['days'].setdefault(day, zero())
-            tools = sum(1 for b in m.get('content') or [] if isinstance(b, dict) and b.get('type') == 'tool_use')
+            tools = 0
+            for b in m.get('content') or []:
+                if isinstance(b, dict) and b.get('type') == 'tool_use':
+                    tools += 1
+                    c['now'] = step_of(b)
             bucket['tools'] += tools
             c['total']['tools'] += tools
             if d.get('gitBranch'):
@@ -436,7 +480,7 @@ for arg in sys.argv[1:]:
         helpers.append({'id': os.path.basename(meta)[:-10], 'description': d.get('description') or 'Helper',
                         'type': d.get('agentType') or 'agent', 'model': d.get('model') or hc.get('model') or '',
                         'status': status, 'startedAt': int(started * 1000), 'lastAt': int(last * 1000),
-                        'usage': usage})
+                        'usage': usage, 'task': hc.get('task', ''), 'now': hc.get('now', '')})
         # A running helper's log is also part of today's spend.
     order = {'running': 0, 'stalled': 1, 'done': 2}
     helpers.sort(key=lambda h: (order[h['status']], -h['lastAt']))
@@ -908,6 +952,54 @@ export function runtimeColor(ms: number): string {
   return R.green
 }
 
+// A big figure, drawn larger than any text size a pane offers: the number in
+// its color, a unit after it in gray.
+export function bigNumberSvg(value: string, color: string, unit: string, unitColor: string, size = 40): { source: string; width: number; height: number } {
+  const unitSize = Math.round(size * 0.45)
+  // Room for each character, wide ones such as % and M counted wider, so nothing is clipped.
+  const widthOf = (text: string, px: number) =>
+    Math.ceil([...text].reduce((sum, ch) => sum + (/[%MWmw]/.test(ch) ? 0.95 : /[.,:\s]/.test(ch) ? 0.32 : 0.63), 0) * px)
+  const valueWidth = widthOf(value, size)
+  const unitWidth = unit === '' ? 0 : widthOf(unit, unitSize) + 8
+  const pad = Math.round(size * 0.08)
+  const width = pad + valueWidth + unitWidth + pad * 2
+  const height = Math.ceil(size * 1.15)
+  const base = Math.round(size * 0.92)
+  const font = 'font-family="-apple-system, system-ui, Segoe UI, sans-serif"'
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    `<text x="${pad}" y="${base}" ${font} font-size="${size}" font-weight="700" fill="${color}">${value}</text>` +
+    (unit === '' ? '' : `<text x="${pad + valueWidth + 8}" y="${base}" ${font} font-size="${unitSize}" font-weight="600" fill="${unitColor}">${unit}</text>`) +
+    `</svg>`
+  return { source, width, height }
+}
+
+// A session's name, drawn big: up to two lines of about 18 characters, broken
+// at spaces, the second cut short with an ellipsis if it still runs on.
+export function titleSvg(title: string, color: string, size = 44): { source: string; width: number; height: number; lines: string[] } {
+  const per = 18
+  const words = title.trim().split(/\s+/)
+  const lines: string[] = ['']
+  for (const word of words) {
+    const line = lines[lines.length - 1] ?? ''
+    if (line === '' || (line + ' ' + word).length <= per) lines[lines.length - 1] = line === '' ? word : `${line} ${word}`
+    else lines.push(word)
+  }
+  // Everything past the first line joins the second, which is then cut short.
+  if (lines.length > 2) lines.splice(1, lines.length - 1, lines.slice(1).join(' '))
+  const shown = lines.slice(0, 2).map(line => (line.length > per + 2 ? `${line.slice(0, per)}…` : line))
+  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const lineHeight = Math.round(size * 1.18)
+  const width = Math.ceil(Math.max(...shown.map(line => line.length)) * size * 0.56) + 8
+  const height = lineHeight * shown.length + Math.round(size * 0.2)
+  const font = 'font-family="-apple-system, system-ui, Segoe UI, sans-serif" font-weight="700"'
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    shown.map((line, i) => `<text x="2" y="${Math.round(size * 0.95) + i * lineHeight}" ${font} font-size="${size}" fill="${color}">${escape(line)}</text>`).join('') +
+    `</svg>`
+  return { source, width, height, lines: shown }
+}
+
 // Run time as a clock reads it: 1:42, or 1:02:09 past an hour.
 function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000))
@@ -1000,6 +1092,8 @@ export const register: Register = (on, options) => {
     const since = await read($, workingSince)
     const at = (await read($, now)) || snap.fetchedAt
     const limits = await read($, usage)
+    const opened = await read($, expandedHelpers)
+    const showingAll = await read($, showAllHelpers)
 
     const byId = new Map(snap.cards.map(card => [card.id, card]))
     const blocks = ids
@@ -1035,7 +1129,7 @@ export const register: Register = (on, options) => {
       )
 
     const label = (text: string, color: string = R.muted) => (
-      <Text color={color} size="caption" weight="semibold">
+      <Text color={color} size="footnote" weight="semibold">
         {text.toUpperCase()}
       </Text>
     )
@@ -1069,7 +1163,7 @@ export const register: Register = (on, options) => {
                   {card.title}
                 </Text>
                 {n > 0 && (
-                  <Text color={R.orange} size="caption">
+                  <Text color={R.orange} size="footnote">
                     {`${n} helper${n === 1 ? '' : 's'}`}
                   </Text>
                 )}
@@ -1085,7 +1179,7 @@ export const register: Register = (on, options) => {
     const maxTools = Math.max(1, ...blocks.map(card => detailMap[card.id]?.today.tools ?? 0))
 
     const statCell = (key: string, title: string, value: string, unit: string, color: string, bar: RenderChildren) => (
-      <Box key={key} flexDirection="column" gap="xs" width="32%">
+      <Box key={key} flexDirection="column" gap="xs">
         {label(title)}
         {figure(value, unit, color, 'body')}
         {bar}
@@ -1116,7 +1210,7 @@ export const register: Register = (on, options) => {
               <Text color={isLive ? dot : R.muted} size="body" weight="bold" tabular wrap="clip">
                 {ran}
               </Text>
-              <Text color={R.muted} size="caption" wrap="clip">
+              <Text color={R.muted} size="footnote" wrap="clip">
                 {isLive ? 'running' : helper.status === 'stalled' ? `quiet ${ago(at - helper.lastAt)}` : `done ${ago(at - helper.lastAt)} ago`}
               </Text>
             </Box>
@@ -1137,7 +1231,7 @@ export const register: Register = (on, options) => {
               {`${helper.usage.tools} tools`}
             </Text>
             {helper.type !== 'general-purpose' && (
-              <Text color={R.muted} size="caption">
+              <Text color={R.muted} size="footnote">
                 {helper.type}
               </Text>
             )}
@@ -1161,16 +1255,16 @@ export const register: Register = (on, options) => {
         : isQuiet
           ? `Quiet ${ago(at - helper.lastAt)}`
           : `Done ${ago(at - helper.lastAt)} ago`
-      const isWarm = isLive || isQuiet
-      const ground = isWarm ? tint(accent) : R.inset
-      const quiet = isWarm ? R.mutedLive : R.muted
+      // Plain gray, running or not: color lives on the ring, the dot and the time.
+      const ground = R.inset
+      const quiet = R.muted
       const figureBox = (value: string, caption: string, color: string) => (
         // Box sizes in a pane are text columns, not pixels: 13 fits "Output tokens".
         <Box flexDirection="column" width={13} flexShrink={0}>
           <Text color={color} size="title" weight="bold" tabular>
             {value}
           </Text>
-          <Text color={quiet} size="footnote">
+          <Text color={quiet} size="body">
             {caption}
           </Text>
         </Box>
@@ -1199,16 +1293,77 @@ export const register: Register = (on, options) => {
               <Text color={isLive ? R.text : R.sub} size="heading" weight="bold">
                 {helper.description}
               </Text>
-              <Text color={isLive ? accent : quiet} size="footnote" weight="semibold">
+              <Text color={isLive ? accent : quiet} size="body" weight="semibold">
                 {`● ${status}`}
               </Text>
             </Box>
             {figureBox(fmt(helper.usage.out), 'Output tokens', R.orange)}
             {figureBox(String(helper.usage.tools), 'Tool calls', R.violet)}
           </Box>
-          <Text color={quiet} size="footnote" tabular>
-            {`${fmt(spent(helper.usage))} total tokens`}
+          {helper.now !== undefined && helper.now !== '' && (
+            <Text color={R.sub} size="body" wrap="truncate-end">
+              {`Now: ${helper.now}`}
+            </Text>
+          )}
+          {helper.task !== undefined && helper.task !== '' && (
+            <Text color={quiet} size="body" maxLines={3}>
+              {helper.task}
+            </Text>
+          )}
+          <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+            <Text color={quiet} size="footnote" tabular>
+              {`${fmt(spent(helper.usage))} total tokens`}
+            </Text>
+            <Button key={`fold-${helper.id}`} plain onPress={() => void update($, expandedHelpers, list => toggle(list, helper.id))}>
+              <Text color={R.orange} size="footnote" weight="semibold">
+                Collapse ▴
+              </Text>
+            </Button>
+          </Box>
+        </Box>
+      )
+    }
+
+    // A helper folded to one row: its dot, name and latest step, then run time and
+    // output. Only the name and the arrow are buttons, so the scroll wheel still
+    // scrolls the panel anywhere else on the row.
+    const helperLine = (helper: Helper) => {
+      const isLive = helper.status === 'running'
+      const isQuiet = helper.status === 'stalled'
+      const ranMs = (isLive ? at : helper.lastAt) - helper.startedAt
+      const accent = isQuiet ? R.amber : runtimeColor(ranMs)
+      const sub = isLive ? (helper.now ?? '') : isQuiet ? `Quiet ${ago(at - helper.lastAt)}` : `Done ${ago(at - helper.lastAt)} ago`
+      const open = () => void update($, expandedHelpers, list => toggle(list, helper.id))
+      return (
+        <Box key={`line-${helper.id}`} flexDirection="row" gap="sm" alignItems="center" padding="sm" backgroundColor={R.inset} borderStyle="round" borderColor={R.inset}>
+          <Text color={isLive ? accent : R.muted} size="heading">
+            ●
           </Text>
+          <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            <Button key={`row-${helper.id}`} plain onPress={open}>
+              <Text color={isLive ? R.text : R.sub} size="heading" weight="semibold" wrap="truncate-end">
+                {helper.description}
+              </Text>
+            </Button>
+            {sub !== '' && (
+              <Text color={R.muted} size="footnote" wrap="truncate-end">
+                {sub}
+              </Text>
+            )}
+          </Box>
+          <Box flexDirection="column" alignItems="flex-end" flexShrink={0}>
+            <Text color={accent} size="heading" weight="bold" tabular>
+              {clock(ranMs)}
+            </Text>
+            <Text color={R.orange} size="footnote" tabular>
+              {`${fmt(helper.usage.out)} out`}
+            </Text>
+          </Box>
+          <Button key={`chev-${helper.id}`} label={`Open ${helper.description}`} plain onPress={open}>
+            <Text color={R.orange} size="heading">
+              ▾
+            </Text>
+          </Button>
         </Box>
       )
     }
@@ -1241,16 +1396,16 @@ export const register: Register = (on, options) => {
             {state}
           </Text>
           {pr && pr.title !== '' && (
-            <Text color={R.muted} size="caption" maxLines={2}>
+            <Text color={R.muted} size="footnote" maxLines={2}>
               {pr.title}
             </Text>
           )}
           {rows.map(([name, value, color]) => (
             <Box key={name} flexDirection="row" justifyContent="space-between">
-              <Text color={R.muted} size="caption">
+              <Text color={R.muted} size="footnote">
                 {name}
               </Text>
-              <Text color={color} size="caption" weight="semibold">
+              <Text color={color} size="footnote" weight="semibold">
                 {value}
               </Text>
             </Box>
@@ -1268,47 +1423,30 @@ export const register: Register = (on, options) => {
       const live = helpers.filter(one => one.status === 'running')
       const top = Math.max(1, ...helpers.map(one => spent(one.usage)))
       const kids = childrenOf(card.id)
-      const shownHelpers = helpers.slice(0, CFG.helpersPerSession)
+      const allShown = showingAll.includes(card.id)
+      const capped = helpers.slice(0, CFG.helpersPerSession)
+      const shownHelpers = allShown ? capped : capped.slice(0, ROWS_BEFORE_MORE)
       const ctx = d ? d.ctx / d.window : 0
 
       const helpersColumn = (
         <Box flexDirection="column" gap="xs" width="100%">
-          <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-            <Text color={R.text} size="heading" weight="bold">
-              Helpers
-            </Text>
-            {d && (
-              <Box flexDirection="row" alignItems="center">
-                <Text color={R.text} size="footnote" weight="bold" tabular>
-                  {String(live.length)}
-                </Text>
-                <Text color={R.muted} size="footnote">
-                  {' running · '}
-                </Text>
-                <Text color={R.text} size="footnote" weight="bold" tabular>
-                  {String(d.doneToday)}
-                </Text>
-                <Text color={R.muted} size="footnote">
-                  {' done today'}
-                </Text>
-              </Box>
-            )}
-          </Box>
-          {helpers.length === 0 && (
-            <Text color={R.muted} size="footnote">
-              {d ? 'None running' : 'Reading logs…'}
-            </Text>
-          )}
           {Svg !== undefined ? (
-            <Box flexDirection="column" gap="sm">
-              {shownHelpers.map(one => helperCard(one))}
+            <Box flexDirection="column" gap="xs">
+              {shownHelpers.map(one => (opened.includes(one.id) ? helperCard(one) : helperLine(one)))}
             </Box>
           ) : (
             shownHelpers.map(one => helperRow(one, top))
           )}
-          {helpers.length > shownHelpers.length && (
-            <Text color={R.muted} size="caption">
-              {`${helpers.length - shownHelpers.length} more`}
+          {capped.length > ROWS_BEFORE_MORE && (
+            <Button key={`all-${card.id}`} plain onPress={() => void update($, showAllHelpers, list => toggle(list, card.id))}>
+              <Text color={R.orange} size="body" weight="semibold">
+                {allShown ? 'Show fewer ▴' : `Show all ${capped.length} helpers ▾`}
+              </Text>
+            </Button>
+          )}
+          {helpers.length > capped.length && (
+            <Text color={R.muted} size="footnote">
+              {`${helpers.length - capped.length} more past the helpers-per-session setting`}
             </Text>
           )}
           {kids.length > 0 && (
@@ -1328,7 +1466,7 @@ export const register: Register = (on, options) => {
                         </Text>
                       </Button>
                     </Box>
-                    <Text color={R.muted} size="caption" tabular>
+                    <Text color={R.muted} size="footnote" tabular>
                       {timing(kid)}
                     </Text>
                   </Box>
@@ -1348,7 +1486,7 @@ export const register: Register = (on, options) => {
       const ground = card.state === 'needs_input' ? tint(R.amber, R.card, 0.05) : R.card
       const openButton = card.link !== '' && (
         <Button key={`open-${card.id}`} plain onPress={() => openSession($, card.link)}>
-          <Text color={R.orange} size={active ? 'body' : 'footnote'} weight="semibold">
+          <Text color={R.orange} size="body" weight="semibold">
             Open ↗
           </Text>
         </Button>
@@ -1389,94 +1527,162 @@ export const register: Register = (on, options) => {
         )
       }
 
-      return (
+      // A session is a dark gray card of smaller widgets, bento style: wide ones
+      // for what you read first, narrow ones for the numbers.
+      const widget = (key: string, width: string, children: RenderChildren, ground: string = R.inset) => (
         <Box
-          key={card.id}
+          key={key}
           flexDirection="column"
-          gap="md"
-          padding="md"
+          gap="xs"
+          width={width}
+          padding="sm"
           backgroundColor={ground}
           borderStyle="round"
           borderColor={ground}
         >
-          <Box flexDirection="column" gap="sm">
-            <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
-              <Box flexDirection="row" gap="sm" alignItems="center">
-                {Svg !== undefined && pill !== null && card.state !== 'failed' && (
-                  <Svg source={pulseSvg(pill)} alt="" width={16} height={16} />
-                )}
-                {pill !== null ? (
-                  <Box paddingX="sm" backgroundColor={pill} borderStyle="round" borderColor={pill}>
-                    <Text color={R.ink} size="heading" weight="bold">
-                      {pillText}
+          {children}
+        </Box>
+      )
+      const isWaiting = card.state === 'needs_input'
+      const statusGround = isWaiting ? tint(R.amber, R.inset, 0.06) : R.inset
+      // A tag chip: short words on a 14% wash of their own color.
+      const chip = (key: string, text: string, color: string, wash: string = color) => (
+        <Text key={key} color={color} backgroundColor={tint(wash, statusGround, 0.14)} size="footnote" weight="semibold">
+          {` ${text} `}
+        </Text>
+      )
+      const pr = card.prNumber !== null ? prMap[card.id] : undefined
+      const prChips: RenderChildren[] = []
+      if (CFG.showPullRequests && card.prNumber !== null) {
+        const state = pr?.state ?? 'OPEN'
+        prChips.push(chip('pr', `PR #${card.prNumber} ${state.toLowerCase()}`, PR_LOOK[state]))
+        if (pr?.checks === 'pass') prChips.push(chip('checks', '✓ checks', R.green))
+        if (pr?.checks === 'fail') prChips.push(chip('checks', '✕ checks', R.red))
+        if (pr?.checks === 'pending') prChips.push(chip('checks', '◌ checks', R.amber))
+        if (pr?.review === 'approved') prChips.push(chip('review', '✓ approved', R.green))
+        if (pr?.review === 'changes') prChips.push(chip('review', '✕ changes asked', R.red))
+        if (pr?.conflicts) prChips.push(chip('merge', '⚠ conflicts', R.amber))
+      }
+      const statusText = isWaiting ? 'Needs you' : card.state === 'failed' ? 'Failed' : 'Running'
+      const ctxColor = ctx > 0.8 ? R.red : R.cyan
+      const small = (text: string) => (
+        <Text color={R.muted} size="body">
+          {text}
+        </Text>
+      )
+      const big = (value: string, color: string, unit = '') => {
+        // On the desktop, figures are drawn big; elsewhere, the largest text there is.
+        if (Svg !== undefined) {
+          const fig = bigNumberSvg(value, color, unit.trim(), R.muted)
+          return <Svg source={fig.source} alt={`${value}${unit}`} width={fig.width} height={fig.height} />
+        }
+        return bigText(value, color, unit)
+      }
+      const bigText = (value: string, color: string, unit = '') => (
+        <Box flexDirection="row" alignItems="flex-end">
+          <Text color={color} size="title" weight="bold" tabular>
+            {value}
+          </Text>
+          {unit !== '' && (
+            <Text color={R.muted} size="body" weight="semibold">
+              {unit}
+            </Text>
+          )}
+        </Box>
+      )
+
+      return (
+        <Box
+          key={card.id}
+          flexDirection="column"
+          gap="sm"
+          padding="sm"
+          backgroundColor={R.card}
+          borderStyle="round"
+          borderColor={R.card}
+        >
+          <Box flexDirection="row" gap="sm" justifyContent="space-between" flexWrap="wrap" rowGap="sm">
+            {widget(
+              'status',
+              '63%',
+              <Box flexDirection="column" gap="xs">
+                <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
+                  <Box flexDirection="row" gap="xs" alignItems="center">
+                    {chip('status', `● ${statusText}`, pill ?? c.color)}
+                    <Text color={R.muted} size="footnote" tabular>
+                      {timing(card)}
                     </Text>
                   </Box>
+                  {openButton}
+                </Box>
+                {Svg !== undefined ? (
+                  (() => {
+                    const t = titleSvg(card.title, R.text)
+                    return <Svg source={t.source} alt={card.title} width={t.width} height={t.height} />
+                  })()
                 ) : (
-                  <Text color={c.color} size="heading" weight="bold">
-                    {`${c.glyph} ${c.label}`}
+                  <Text color={R.text} weight="bold" size="title" wrap="truncate-end">
+                    {card.title}
                   </Text>
                 )}
-                <Text color={R.text} size="body" weight="semibold" tabular>
-                  {timing(card)}
-                </Text>
-              </Box>
-              {openButton}
-            </Box>
-            <Box flexDirection="row" gap="sm" alignItems="flex-end" flexWrap="wrap">
-              <Text color={R.text} weight="bold" size="heading" wrap="truncate-end">
-                {card.title}
-              </Text>
-              {d && d.branch !== '' && d.branch !== 'HEAD' && (
-                <Text color={R.muted} size="caption" mono wrap="truncate-middle">
-                  {d.branch}
-                </Text>
-              )}
-            </Box>
+
+              </Box>,
+              statusGround,
+            )}
+            {widget(
+              'ctx',
+              '35%',
+              <Box flexDirection="column" gap="xs">
+                {small('Context')}
+                {d ? big(`${Math.round(ctx * 100)}`, ctxColor, '%') : small('Reading logs…')}
+                {d && meter('ticks', ctx, ctxColor, 96, `${fmt(d.ctx)} of ${fmt(d.window)} context`)}
+              </Box>,
+            )}
           </Box>
 
-          {helpersColumn}
-
           {d && (
-            <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" rowGap="md">
-              {statCell(
-                'ctx',
-                'Context',
-                String(Math.round(ctx * 100)),
-                '%',
-                ctx > 0.8 ? R.red : R.cyan,
-                meter('pills', ctx, ctx > 0.8 ? R.red : R.cyan, 150, `${fmt(d.ctx)} of ${fmt(d.window)} context`),
-              )}
-              {statCell(
+            <Box flexDirection="row" gap="sm" justifyContent="space-between" flexWrap="wrap" rowGap="sm">
+              {widget(
                 'out',
-                'Output today',
-                fmt(d.today.out),
-                'tokens',
-                R.orange,
-                meter('ticks', d.today.out / maxOut, R.orange, 150, `${fmt(d.today.out)} output tokens today`),
+                '47%',
+                <Box flexDirection="column" gap="xs">
+                  {small('Output today')}
+                  {big(fmt(d.today.out), R.orange, ' tokens')}
+                  {meter('ticks', d.today.out / maxOut, R.orange, 120, `${fmt(d.today.out)} output tokens today`)}
+                </Box>,
               )}
-              {statCell(
+              {widget(
                 'tools',
-                'Tool calls',
-                String(d.today.tools),
-                'today',
-                R.violet,
-                meter('dots', d.today.tools / maxTools, R.violet, 150, `${d.today.tools} tool calls today`),
+                '24%',
+                <Box flexDirection="column" gap="xs">
+                  {small('Tool calls')}
+                  {big(String(d.today.tools), R.violet)}
+                </Box>,
+              )}
+              {widget(
+                'helpers',
+                '25%',
+                <Box flexDirection="column" gap="xs">
+                  {small('Helpers')}
+                  {big(String(live.length), live.length > 0 ? R.text : R.muted, ' running')}
+                  {small(`${d.doneToday} done today`)}
+                </Box>,
               )}
             </Box>
           )}
 
-          {CFG.showPullRequests && (
-            <Box
-              flexDirection="column"
-              width="100%"
-              padding="sm"
-              backgroundColor={R.inset}
-              borderStyle="round"
-              borderColor={R.inset}
-            >
-              {prColumn(card)}
-            </Box>
-          )}
+          {(shownHelpers.length > 0 || kids.length > 0) && widget('helper-cards', '100%', helpersColumn)}
+
+          {/* The branch and the PR's checks, in a row of their own along the bottom. */}
+          {((d && d.branch !== '' && d.branch !== 'HEAD') || prChips.length > 0) &&
+            widget(
+              'tags',
+              '100%',
+              <Box flexDirection="row" gap="xs" flexWrap="wrap" rowGap="xs" alignItems="center">
+                {d && d.branch !== '' && d.branch !== 'HEAD' && chip('branch', d.branch, R.sub, R.text)}
+                {prChips}
+              </Box>,
+            )}
         </Box>
       )
     }
@@ -1526,10 +1732,10 @@ export const register: Register = (on, options) => {
           .filter(item => item.n > 0)
           .map(item => (
             <Box key={item.label} flexDirection="row" gap="xs" alignItems="center">
-              <Text color={item.color} size="caption">
+              <Text color={item.color} size="footnote">
                 ●
               </Text>
-              <Text color={R.muted} size="caption" tabular>
+              <Text color={R.muted} size="footnote" tabular>
                 {`${item.n} ${item.label}`}
               </Text>
             </Box>
@@ -1574,11 +1780,11 @@ export const register: Register = (on, options) => {
               180,
               `${liveHelpers.length} running`,
             )}
-            <Text color={R.muted} size="caption">
+            <Text color={R.muted} size="footnote">
               {[...kinds.entries()].map(([kind, n]) => `${n} ${kind}`).join(' · ') || `${doneToday} done today`}
             </Text>
             {kinds.size > 0 && (
-              <Text color={R.muted} size="caption">
+              <Text color={R.muted} size="footnote">
                 {`${doneToday} done today`}
               </Text>
             )}
@@ -1592,7 +1798,7 @@ export const register: Register = (on, options) => {
             {Svg !== undefined ? (
               <Svg source={sparkSvg(hours, R.orange, R.faint, 180)} alt={`Peak ${fmt(peak)} tokens an hour`} width={180} height={40} />
             ) : null}
-            <Text color={R.muted} size="caption">
+            <Text color={R.muted} size="footnote">
               {peak > 0 ? `peak ${fmt(peak)} an hour, ${busiest === 11 ? 'this hour' : `${11 - busiest}h ago`}` : 'quiet'}
             </Text>
           </Box>,
@@ -1606,7 +1812,7 @@ export const register: Register = (on, options) => {
           <Text color={R.text} weight="bold" size="heading">
             Running
           </Text>
-          <Text color={R.muted} size="caption">
+          <Text color={R.muted} size="footnote">
             {snap.fetchedAt === 0 ? 'Syncing' : `Synced ${ago(at - snap.fetchedAt)} ago`}
           </Text>
         </Box>
@@ -1657,14 +1863,14 @@ export const register: Register = (on, options) => {
             {limits.windows.map(w => (
               <Box key={w.label} flexDirection="column" gap="xs">
                 <Box flexDirection="row" justifyContent="space-between" alignItems="flex-end" gap="sm">
-                  <Text color={R.text} size="body" weight="semibold">
+                  <Text color={R.text} size="heading" weight="semibold">
                     {w.label}
                   </Text>
                   <Box flexDirection="row" gap="sm" alignItems="flex-end">
                     <Text color={R.muted} size="footnote">
                       {`Resets in ${w.resetsIn}`}
                     </Text>
-                    <Text color={limitColor(w.percentUsed)} size="body" weight="bold" tabular>
+                    <Text color={limitColor(w.percentUsed)} size="heading" weight="bold" tabular>
                       {`${w.percentUsed}%`}
                     </Text>
                   </Box>

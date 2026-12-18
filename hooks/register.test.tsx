@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { COMMANDS, SCHEMES, buildExport, chipOf, configure, limitColor, openerFor, pickBlocks, runtimeColor } from './register'
+import { COMMANDS, SCHEMES, bigNumberSvg, buildExport, chipOf, configure, limitColor, openerFor, pickBlocks, runtimeColor, titleSvg } from './register'
 import type { Export } from './register'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -71,7 +71,7 @@ const DETAILS = {
     doneToday: 5,
     hours: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1000, 2000, 5000],
     helpers: [
-      { id: 'h1', description: 'Fix flaky login tests, then re-run the security and QA pass up the whole stack and write PR notes', type: 'general-purpose', model: 'claude-opus-5-5', status: 'running', startedAt: NOW - 240_000, lastAt: NOW - 5_000, usage: usage(88_000) },
+      { id: 'h1', description: 'Fix flaky login tests, then re-run the security and QA pass up the whole stack and write PR notes', type: 'general-purpose', model: 'claude-opus-5-5', status: 'running', startedAt: NOW - 240_000, lastAt: NOW - 5_000, usage: usage(88_000), task: 'Find and fix the flaky login tests in the auth suite.', now: 'Bash · npm test -- auth' },
       { id: 'h2', description: 'Review PR diff', type: 'general-purpose', model: 'claude-opus-5-5', status: 'done', startedAt: NOW - 900_000, lastAt: NOW - 600_000, usage: usage(21_000) },
     ],
   },
@@ -126,32 +126,29 @@ test('three blocks show status, context, tokens, PRs and helpers', async ($, on)
   const find = async (pattern: RegExp) => (await ui.find({ type: 'Text', text: pattern }))?.text
 
   // Running first, then the most recent others; the child shows inside its parent.
-  expect(await find(/^Checkout Flow$/)).toBe('Checkout Flow')
+  // The running session's name is drawn big, as SVG; quiet ones fold to a text row.
   expect(await find(/^Docs Site$/)).toBe('Docs Site')
   expect(await find(/^Pixel$/)).toBe('Pixel')
   expect(await find(/Old pinned/)).toBeUndefined()
 
-  // Running is red, done is green.
-  // Status leads: a filled pill while running; a quiet session folds to one line.
-  expect(await find(/^RUNNING$/)).toBe('RUNNING')
+  // Status leads as a tag chip, as on a task board; a quiet session folds to one line.
+  expect(await find(/^ ● Running $/)).toBe(' ● Running ')
   expect(await find(/^Done · /)).toBeDefined()
   expect(await find(/^Idle · /)).toBeDefined()
 
-  expect(await find(/^77$/)).toBe('77')
-  expect(await find(/^CONTEXT$/)).toBe('CONTEXT')
-  expect(await find(/^27.8K$/)).toBe('27.8K')
-  expect(await find(/^43$/)).toBe('43')
-  expect(await find(/#692/)).toBe('PULL REQUEST #692')
-  expect(await find(/^open$/)).toBe('open')
+  // Each number is its own widget inside the card: context, output, tool calls, helpers.
+  // On the desktop the figures are drawn big, as SVG; the labels stay text.
+  expect(await find(/^Context$/)).toBe('Context')
+  expect(await find(/^Output today$/)).toBe('Output today')
+  expect(await find(/^Tool calls$/)).toBe('Tool calls')
+  expect(await find(/^5 done today$/)).toBe('5 done today')
+  // The PR is a row of chips beside the status.
+  expect(await find(/PR #692/)).toBe(' PR #692 open ')
+  expect(await find(/checks/)).toBe(' ✕ checks ')
+  expect(await find(/conflicts/)).toBe(' ⚠ conflicts ')
+  expect(await find(/approved/)).toBe(' ✓ approved ')
   // The done session is folded, so its merged PR stays out of the way.
-  expect(await find(/^merged$/)).toBeUndefined()
-  expect(await find(/^failing$/)).toBe('failing')
-  expect(await find(/^conflicts$/)).toBe('conflicts')
-
-  expect(await find(/^HELPERS$/)).toBe('HELPERS')
-  // The header sets its counts bold: 1 running, 5 done today.
-  expect(await find(/^ running · $/)).toBe(' running · ')
-  expect(await find(/^5$/)).toBe('5')
+  expect(await find(/merged/)).toBeUndefined()
   // The overview counts every open session: four live, one stopped.
   expect(await find(/^OPEN SESSIONS$/)).toBe('OPEN SESSIONS')
   expect(await find(/^4$/)).toBe('4')
@@ -161,17 +158,29 @@ test('three blocks show status, context, tokens, PRs and helpers', async ($, on)
   expect(await find(/^peak /)).toBe('peak 5.0K an hour, this hour')
   // A helper shows its whole task, its bar, how long it has run and what it used.
   expect(await find(/Fix flaky login tests/)).toBe('Fix flaky login tests, then re-run the security and QA pass up the whole stack and write PR notes')
-  // On the desktop each helper is a gauge card: run time in the arc, output large.
-  expect(await find(/^88.0K$/)).toBe('88.0K')
-  expect(await find(/^89.0K total tokens$/)).toBe('89.0K total tokens')
-  expect((await ui.findAll({ type: 'Text', text: /^Tool calls$/ })).length).toBe(2)
-  expect(await find(/^● Done 10m ago$/)).toBe('● Done 10m ago')
-  expect((await ui.findAll({ type: 'Text', text: /^Output tokens$/ })).length).toBe(2)
+  // Helpers start folded to one row each: name, latest step or when it finished, run time, output.
+  expect(await find(/^Bash · npm test -- auth$/)).toBe('Bash · npm test -- auth')
+  expect(await find(/^Done 10m ago$/)).toBe('Done 10m ago')
+  expect(await find(/^88.0K out$/)).toBe('88.0K out')
+  expect(await find(/^Output tokens$/)).toBeUndefined()
+
+  // Pressing a row opens the helper's card: its gauge, its figures, what it's doing and was asked.
+  await ui.press({ key: 'row-h1' })
   expect(await find(/^● Running$/)).toBe('● Running')
-  expect(await find(/^ done today$/)).toBe(' done today')
+  expect(await find(/^88.0K$/)).toBe('88.0K')
+  expect(await find(/^Now: /)).toBe('Now: Bash · npm test -- auth')
+  expect(await find(/^Find and fix/)).toBe('Find and fix the flaky login tests in the auth suite.')
+  expect(await find(/^89.0K total tokens$/)).toBe('89.0K total tokens')
+  // Collapse folds it back to its row.
+  await ui.press({ key: 'fold-h1' })
+  expect(await find(/^Now: /)).toBeUndefined()
 
   // The terminal draws no SVG, so it keeps the text rows with their ▰ bars.
   const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  // Where no SVG is drawn, the big title and figures fall back to text.
+  expect((await term.find({ type: 'Text', text: /^Checkout Flow$/ }))?.text).toBe('Checkout Flow')
+  expect((await term.find({ type: 'Text', text: /^77$/ }))?.text).toBe('77')
+  expect((await term.find({ type: 'Text', text: /^43$/ }))?.text).toBe('43')
   expect((await term.find({ type: 'Text', text: /^▰{20}$/ }))?.text).toBe('▰'.repeat(20))
   expect((await term.find({ type: 'Text', text: /^89.0K tokens$/ }))?.text).toBe('89.0K tokens')
   expect((await term.find({ type: 'Text', text: /^done 10m ago$/ }))?.text).toBe('done 10m ago')
@@ -241,7 +250,7 @@ test('a session reuses the PR lookup another session just made', async ($, on) =
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount(PANE)
 
-  expect((await ui.find({ type: 'Text', text: /^Shared$/ }))?.text).toBe('Shared')
+  expect((await ui.find({ type: 'Text', text: /PR #692/ }))?.text).toBe(' PR #692 merged ')
   expect(ghCalls.filter(argv => argv.includes('pr'))).toHaveLength(0)
   await ui.unmount()
 })
@@ -432,7 +441,7 @@ test('a session waiting on you leads the panel, with an alert and a NEEDS YOU pi
   const find = async (pattern: RegExp) => (await ui.find({ type: 'Text', text: pattern }))?.text
 
   expect(await find(/needs you$/)).toBe('● Waiting Repo needs you')
-  expect(await find(/^NEEDS YOU$/)).toBe('NEEDS YOU')
+  expect(await find(/^ ● Needs you $/)).toBe(' ● Needs you ')
   await ui.unmount()
 })
 
@@ -449,4 +458,51 @@ test('blocks are ordered by urgency: needs you, failed, running, then the rest',
   ])
   configure({})
   expect(picked).toEqual(['asks-old', 'broke', 'run-new', 'idle-newest'])
+})
+
+test('many helpers show four rows until asked for all, then fold back', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'super-pinned' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) =>
+    e.tool === 'list_sessions'
+      ? { value: text(SESSIONS) }
+      : { value: { content: [{ type: 'text', text: 'no self' }], isError: true } },
+  )
+  const many = Array.from({ length: 6 }, (_, i) => ({
+    id: `m${i}`, description: `Helper number ${i}`, type: 'general-purpose', model: 'claude-opus-5-5',
+    status: 'running', startedAt: NOW - 60_000, lastAt: NOW - 1_000, usage: usage(1_000 * (i + 1)),
+  }))
+  const details = { ...DETAILS, local_a: { ...DETAILS.local_a, helpers: many } }
+  on('process.run', (_, e) => run(e.argv[0] === '/usr/bin/python3' ? details : {}))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(PANE)
+  const rows = async () => (await ui.findAll({ type: 'Text', text: /^Helper number / })).length
+
+  expect(await rows()).toBe(4)
+  expect((await ui.find({ type: 'Text', text: /^Show all 6 helpers/ }))?.text).toBe('Show all 6 helpers ▾')
+  await ui.press({ key: 'all-local_a' })
+  expect(await rows()).toBe(6)
+  await ui.press({ key: 'all-local_a' })
+  expect(await rows()).toBe(4)
+  await ui.unmount()
+})
+
+test('big titles wrap onto two lines, and big numbers leave room for their unit', () => {
+  // Names are drawn large, about 18 characters a line, so most take two lines.
+  expect(titleSvg('Jet black UI reskin mod', '#fff').lines).toEqual(['Jet black UI', 'reskin mod'])
+  expect(titleSvg('Build the iPhone Running widget today', '#fff').lines).toEqual(['Build the iPhone', 'Running widget today'])
+  expect(titleSvg('Short', '#fff').lines).toEqual(['Short'])
+  const long = titleSvg('A very long session title that goes on and on past two lines of text', '#fff').lines
+  expect(long).toHaveLength(2)
+  expect(long[1]?.endsWith('…')).toBe(true)
+  expect(titleSvg('Fix <b> & stuff', '#fff').source).toContain('Fix &lt;b&gt; &amp; stuff')
+
+  // The unit sits after the number, and the picture is wide enough to hold it whole.
+  const fig = bigNumberSvg('77', '#4cc9f0', '%', '#888')
+  const unitX = Number(/x="(\d+)"[^>]*>%</.exec(fig.source)?.[1])
+  expect(unitX + 0.95 * 18).toBeLessThanOrEqual(fig.width)
 })
