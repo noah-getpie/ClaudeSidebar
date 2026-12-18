@@ -506,3 +506,27 @@ test('big titles wrap onto two lines, and big numbers leave room for their unit'
   const unitX = Number(/x="(\d+)"[^>]*>%</.exec(fig.source)?.[1])
   expect(unitX + 0.95 * 18).toBeLessThanOrEqual(fig.width)
 })
+
+test('a running helper counts up every second, between refreshes', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'super-pinned' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', (_, e) =>
+    e.tool === 'list_sessions'
+      ? { value: text(SESSIONS) }
+      : { value: { content: [{ type: 'text', text: 'no self' }], isError: true } },
+  )
+  on('process.run', (_, e) => run(e.argv[0] === '/usr/bin/python3' ? DETAILS : {}))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(PANE)
+  const time = async () => (await ui.find({ type: 'Text', text: /^\d+:\d\d$/ }))?.text
+
+  // The running helper started four minutes before now.
+  expect(await time()).toBe('4:00')
+  await clock.advance(3_000)
+  expect(await time()).toBe('4:03')
+  await ui.unmount()
+})

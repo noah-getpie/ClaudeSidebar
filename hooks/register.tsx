@@ -1056,6 +1056,16 @@ function limitSvg(percent: number, color: string, track: string): string {
 }
 
 let started = false
+// Set while drawing: whether a running session or helper is on screen. While one
+// is, the clock ticks every second so run times count up live; otherwise it
+// waits for the regular refresh, and an idle panel doesn't redraw.
+let liveOnScreen = false
+
+async function tick($: Engine): Promise<void> {
+  if (!liveOnScreen) return
+  const t = await $.clock.now()
+  await update($, now, () => t)
+}
 
 export const register: Register = (on, options) => {
   configure(options)
@@ -1074,6 +1084,7 @@ export const register: Register = (on, options) => {
         $.clock.every(60_000, () => void refreshUsage($))
       }
       $.clock.every(CFG.refreshMs, () => void refresh($))
+      $.clock.every(1000, () => void tick($))
       if (CFG.showPullRequests) $.clock.every(60_000, () => void refreshPrs($))
       if (CFG.exportToICloud) $.clock.every(EXPORT_EVERY, () => void exportSnapshot($))
     }
@@ -1112,6 +1123,7 @@ export const register: Register = (on, options) => {
     const childrenOf = (id: string) => snap.cards.filter(card => card.parent === id)
     const helpersOf = (card: Card) => detailMap[card.id]?.helpers ?? []
     const liveOf = (card: Card) => helpersOf(card).filter(one => one.status === 'running')
+    liveOnScreen = blocks.some(card => card.state === 'working' || liveOf(card).length > 0)
 
     const timing = (card: Card): string => {
       if (card.state === 'working' && since[card.id] !== undefined) {

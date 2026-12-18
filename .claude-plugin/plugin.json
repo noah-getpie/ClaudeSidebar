@@ -1,6 +1,6 @@
 {
   "name": "super-pinned",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A Running dashboard beside the chat: your sessions, their helper agents with live run-time gauges, token use, context, PRs and plan usage limits.",
   "author": {
     "name": "noah-getpie"
