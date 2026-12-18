@@ -47,6 +47,10 @@ More ways to install are [further down](#more-ways-to-install).
 
 ### 1. What needs you, first
 
+<p align="center">
+  <img src="docs/images/needs-you.png" alt="A Needs you alert above a waiting session: its card has an amber Needs you chip, its name in big type, context 61%, output 148K tokens, 212 tool calls, no helpers running, and its branch and PR chips along the bottom" width="620">
+</p>
+
 Sessions waiting for your answer get an amber **NEEDS YOU** alert at the top of the panel. Session cards are ordered by urgency: needs you, then failed, then running, then the rest. Quiet sessions fold down to a single line.
 
 ### 2. Each session, at a glance
@@ -60,6 +64,12 @@ Each active session is a dark card made of smaller widgets:
 ### 3. Helpers, folded until you want them
 
 Every helper agent is one row: a dot in its run-time color, its name, what it's doing right now (like `Bash · npm test`), its run time and its output. Click its name or the ▾ to open it. A session shows four rows, then **Show all**, so a busy session never becomes a long scroll.
+
+<p align="center">
+  <img src="docs/images/helpers-all.png" alt="Six helper rows after Show all: four running with their latest step, two done, each with run time and output, and Show fewer at the bottom" width="620">
+</p>
+
+Click **Show all** and every helper is listed; **Show fewer** folds it back to four.
 
 <p align="center">
   <img src="docs/images/helper-open.png" alt="An opened helper card: a red run-time gauge at 16:12, its name, Running, output tokens and tool calls, its latest step and the task it was given" width="620">
@@ -76,6 +86,10 @@ Click a row to open the helper's card: a gauge with its run time, its output and
 You can change both thresholds in the settings.
 
 ### 4. The overview and your limits
+
+<p align="center">
+  <img src="docs/images/overview.png" alt="The overview: five open sessions by status, two helpers running, 412K output today with a 12-hour graph, and the 5-hour and weekly usage limits" width="620">
+</p>
 
 At the top of the panel:
 - your open sessions by status
