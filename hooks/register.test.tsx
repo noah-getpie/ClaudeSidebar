@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { COMMANDS, SCHEMES, bigNumberSvg, buildExport, chipOf, configure, limitColor, openerFor, pickBlocks, runtimeColor, titleSvg } from './register'
+import { COMMANDS, SCHEMES, THEMES, bigNumberSvg, buildExport, chipOf, configure, limitColor, openerFor, pickBlocks, runtimeColor, titleSvg } from './register'
 import type { Export } from './register'
 import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
@@ -528,5 +528,48 @@ test('a running helper counts up every second, between refreshes', async ($, on)
   expect(await time()).toBe('4:00')
   await clock.advance(3_000)
   expect(await time()).toBe('4:03')
+  await ui.unmount()
+})
+
+test('a full theme repaints the surfaces, and slate sets figures in monospace', () => {
+  configure({ colorScheme: 'slate' })
+  expect(runtimeColor(0)).toBe(THEMES['slate']!.green!)
+  const ctx = bigNumberSvg('24', '#a3b8e2', '%', '#94949a')
+  expect(ctx.source).toContain('/ 100%')
+  expect(ctx.source).toContain('Monaco')
+  expect(titleSvg('Onboarding flow', '#fff').lines).toEqual(['ONBOARDING FLOW'])
+  // A single color still overrides the theme.
+  configure({ colorScheme: 'coral-flow', freshColor: '#123abc' })
+  expect(runtimeColor(0)).toBe('#123abc')
+  expect(runtimeColor(20 * 60_000)).toBe(THEMES['coral-flow']!.red!)
+  // Back to the default, nothing of the theme is left behind.
+  configure({})
+  expect(bigNumberSvg('24', '#fff', '%', '#999').source).not.toContain('/ 100%')
+  expect(titleSvg('Onboarding flow', '#fff').lines).toEqual(['Onboarding flow'])
+})
+
+test('every theme names each of its colors', () => {
+  const keys = ['void', 'card', 'inset', 'text', 'sub', 'muted', 'mutedLive', 'faint', 'red', 'orange', 'green', 'amber', 'cyan', 'violet', 'ink', 'hero', 'heroText', 'heroMuted', 'alt', 'altText']
+  for (const theme of Object.values(THEMES)) for (const key of keys) expect(String((theme as Record<string, unknown>)[key])).toMatch(/^#[0-9a-f]{6}$/)
+})
+
+test('/super-pinned theme switches the look in every session, and default goes back', async ($, on) => {
+  mock.clock(on, { now: NOW })
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'super-pinned' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('mcp.call', () => ({ value: text(SESSIONS) }))
+  on('process.run', () => run({}))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(PANE)
+
+  const say = async (args: string) => (await $.command.run({ command: 'super-pinned', args } as never)).text ?? ''
+  expect(await say('theme')).toContain('slate')
+  expect(await say('theme slate')).toContain('Switched to slate')
+  expect(await say('theme')).toContain('Now: slate')
+  expect(await say('theme nope')).toContain('No look called')
+  expect(await say('theme default')).toContain('Back to the look in your settings')
+  expect(await say('theme')).toContain('Now: your settings')
   await ui.unmount()
 })

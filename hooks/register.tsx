@@ -6,6 +6,8 @@ import type { Card, Detail, Helper, PrInfo, Snapshot, Tokens, Usage } from '../t
 const PANE = 'super-pinned'
 const TITLE = 'Running'
 const STORE_SINCE = 'working-since'
+// A look picked with /super-pinned theme, shared by every session; unset, the settings' own.
+const STORE_THEME = 'theme'
 const SESSIONS = 'ccd_session_mgmt'
 // How many session cards show. A setting: see `configure`.
 let BLOCKS = 3
@@ -50,6 +52,51 @@ const R = {
   cyan: '#4cc9f0', // context, everywhere: 8.9:1 or better on every card
   violet: '#b18cff', // tool calls, everywhere: 6.5:1 or better on every card
   green: '#3fd17a',
+  // A theme may fill the session's title tile and the branch strip with colors of
+  // their own; by default they are plain insets.
+  hero: '#1c1c1c',
+  heroText: '#f2ede9',
+  heroMuted: '#8f8580',
+  alt: '#1c1c1c',
+  altText: '#cfc7c2',
+  // The face for figures drawn as pictures (big numbers, the title, gauges); mono
+  // says it is monospaced, so every character takes the same room.
+  font: '-apple-system, system-ui, Segoe UI, sans-serif',
+  mono: false,
+}
+// The look before any theme or color is applied, so a theme change starts clean.
+const BASE = { ...R }
+
+// Full themes: every surface and color, for a different look altogether.
+export type Theme = Partial<typeof R> & { label: string }
+// Each was measured: every word clears 4.5:1 on the surface it sits on.
+export const THEMES: Record<string, Theme> = {
+  // Quiet charcoal, a deep slate tile and cream monospaced figures.
+  slate: {
+    label: 'Slate', mono: true,
+    void: '#0f0f12', card: '#19191c', inset: '#212124', text: '#f0ebdd', sub: '#cdc8bc',
+    muted: '#94949a', mutedLive: '#a3a3a9', faint: '#4f4f55',
+    red: '#ffb1a2', orange: '#ecbd85', green: '#a9cc9e', amber: '#f2cf72', cyan: '#a3b8e2', violet: '#c7b5ec', ink: '#16161a',
+    hero: '#2f3a52', heroText: '#f6f1e4', heroMuted: '#c3cbdb', alt: '#262628', altText: '#d8d6cd',
+    font: "Monaco, 'Andale Mono', Menlo, 'SF Mono', Consolas, 'Lucida Console', 'Courier New', monospace",
+  },
+  // Charcoal cards, an ember tile, tangerine output and teal context.
+  'ember-glass': {
+    label: 'Ember Glass',
+    void: '#0d0d0d', card: '#1a1a1a', inset: '#242424', text: '#f5f2ee', sub: '#cdc8c2',
+    muted: '#9b958f', mutedLive: '#aaa49e', faint: '#55514d',
+    red: '#ff6a48', orange: '#ffa24c', green: '#4fd27e', amber: '#f6c431', cyan: '#2fc9b5', violet: '#e9dccb', ink: '#1a1206',
+    hero: '#2a201b', heroText: '#fbf7f2', heroMuted: '#aca39b', alt: '#1f1f1f', altText: '#cdc8c2',
+  },
+  // Black and gray, a rust tile; run time warms from peach to ember as it ages.
+  'coral-flow': {
+    label: 'Coral Flow',
+    void: '#000000', card: '#161616', inset: '#202020', text: '#f5f3f2', sub: '#c9c4c1',
+    muted: '#8f8986', mutedLive: '#a39d99', faint: '#57514e',
+    red: '#ff5f4b', orange: '#f4956f', green: '#f7cbb8', amber: '#f7c15c', cyan: '#8f93f2', violet: '#d593d6', ink: '#1a0f0a',
+    hero: '#2a120b', heroText: '#fff4ef', heroMuted: '#c89c8c', alt: '#1b1c2c', altText: '#d9daf7',
+    font: "'Avenir Next', -apple-system, system-ui, 'Segoe UI', sans-serif",
+  },
 }
 
 // Everything a person can change, from Claude Code's plugin settings (the
@@ -102,13 +149,21 @@ export function configure(options: PluginOptions): void {
   CFG.showPullRequests = bool('showPullRequests', true)
   CFG.exportToICloud = bool('exportToICloud', false)
   // The scheme first; any single color given as hex overrides it.
-  const named = options['colorScheme']
-  const scheme = (typeof named === 'string' && SCHEMES[named]) || SCHEMES['ember']!
-  R.green = hex('freshColor', scheme.fresh)
-  R.orange = hex('warmColor', scheme.warm)
-  R.red = hex('hotColor', scheme.hot)
-  R.cyan = hex('contextColor', scheme.context)
-  R.violet = hex('toolsColor', scheme.tools)
+  const named = typeof options['colorScheme'] === 'string' ? options['colorScheme'] : 'ember'
+  Object.assign(R, BASE)
+  const theme = THEMES[named]
+  if (theme) {
+    const { label: _label, ...colors } = theme
+    Object.assign(R, colors)
+  } else {
+    const scheme = SCHEMES[named] ?? SCHEMES['ember']!
+    Object.assign(R, { green: scheme.fresh, orange: scheme.warm, red: scheme.hot, cyan: scheme.context, violet: scheme.tools })
+  }
+  R.green = hex('freshColor', R.green)
+  R.orange = hex('warmColor', R.orange)
+  R.red = hex('hotColor', R.red)
+  R.cyan = hex('contextColor', R.cyan)
+  R.violet = hex('toolsColor', R.violet)
 }
 
 type Chip = { glyph: string; label: string; color: string; isInverse: boolean }
@@ -233,7 +288,25 @@ async function refresh($: Engine): Promise<void> {
   }
 }
 
+// The settings as loaded, and the look picked on top of them, if any.
+let OPTIONS: PluginOptions = {}
+let picked: string | undefined
+
+// Follows a look picked in any session; true when it changed here.
+export async function followTheme($: Engine): Promise<boolean> {
+  const value = await $.store.get(STORE_THEME)
+  const pick = typeof value === 'string' && (THEMES[value] || SCHEMES[value]) ? value : undefined
+  if (pick === picked) return false
+  picked = pick
+  configure(pick === undefined ? OPTIONS : { ...OPTIONS, colorScheme: pick })
+  return true
+}
+
+// Every look by name, for /super-pinned theme.
+export const LOOKS = (): string[] => [...Object.keys(SCHEMES), ...Object.keys(THEMES)]
+
 async function refreshOnce($: Engine): Promise<void> {
+  await followTheme($)
   const at = await $.clock.now()
   await update($, now, () => at)
 
@@ -848,6 +921,16 @@ const METER_H: Record<Meter, number> = { pills: 8, ticks: 14, dots: 8 }
 // or a row of dots, lit from the left by `fraction`.
 function meterSvg(kind: Meter, fraction: number, on: string, off: string, width: number): string {
   const height = METER_H[kind]
+  if (R.mono && kind === 'ticks') {
+    // A monospaced theme draws one thin, square-ended bar along the bottom.
+    const filled = Math.max(0, Math.min(1, fraction)) * width
+    return (
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+      `<rect x="0" y="${height - 4}" width="${width}" height="4" fill="${off}"/>` +
+      (filled > 0 ? `<rect x="0" y="${height - 4}" width="${filled.toFixed(1)}" height="4" fill="${on}"/>` : '') +
+      `</svg>`
+    )
+  }
   const count = kind === 'pills' ? 10 : kind === 'ticks' ? Math.max(8, Math.floor(width / 5)) : Math.max(6, Math.floor(width / 11))
   const lit = Math.max(0, Math.min(count, Math.round(fraction * count)))
   const gap = kind === 'pills' ? 4 : kind === 'ticks' ? 2 : 0
@@ -904,6 +987,7 @@ function sparkSvg(values: number[], color: string, base: string, width: number):
 const GAUGE = 108
 
 function arcSvg(fraction: number, on: string, off: string, runtime: string, muted: string, isLive = false): string {
+  if (R.mono) return ringSvg(fraction, on, off, runtime, muted, isLive)
   const size = GAUGE
   const c = size / 2
   const count = 36
@@ -922,7 +1006,7 @@ function arcSvg(fraction: number, on: string, off: string, runtime: string, mute
       ticks.push(`<line ${line} stroke="${off}"/>`)
     }
   }
-  const font = 'font-family="-apple-system, system-ui, Segoe UI, sans-serif" text-anchor="middle"'
+  const font = `${face()} text-anchor="middle"`
   const timeSize = runtime.length > 5 ? 18 : 22
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
@@ -935,6 +1019,34 @@ function arcSvg(fraction: number, on: string, off: string, runtime: string, mute
     ticks.join('') +
     `<text x="${c}" y="${c + 5}" ${font} font-size="${timeSize}" font-weight="700" fill="${on}">${runtime}</text>` +
     `<text x="${c}" y="${c + 21}" ${font} font-size="10" font-weight="500" fill="${muted}">Runtime</text>` +
+    `</svg>`
+  )
+}
+
+// The monospaced themes' gauge: a thin full ring, filled clockwise from twelve
+// o'clock, a dot at its tip while live, the run time in light figures inside.
+function ringSvg(fraction: number, on: string, off: string, runtime: string, muted: string, isLive: boolean): string {
+  const size = GAUGE
+  const c = size / 2
+  const r = 46
+  const f = Math.max(0, Math.min(1, fraction))
+  const end = -Math.PI / 2 + f * 2 * Math.PI
+  const x = c + r * Math.cos(end)
+  const y = c + r * Math.sin(end)
+  const progress =
+    f >= 0.999
+      ? `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${on}" stroke-width="3"/>`
+      : f > 0
+        ? `<path d="M ${c} ${c - r} A ${r} ${r} 0 ${f > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}" fill="none" stroke="${on}" stroke-width="3"/>`
+        : ''
+  const font = `${face()} text-anchor="middle"`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
+    `<circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="${off}" stroke-width="3"/>` +
+    progress +
+    (isLive && f > 0 ? `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="3.5" fill="${on}"/>` : '') +
+    `<text x="${c}" y="${c + 5}" ${font} font-size="${runtime.length > 5 ? 17 : 21}" font-weight="400" letter-spacing="-0.4" fill="${on}">${runtime}</text>` +
+    `<text x="${c}" y="${c + 21}" ${font} font-size="8.5" font-weight="400" letter-spacing="1.2" fill="${muted}">RUNTIME</text>` +
     `</svg>`
   )
 }
@@ -961,6 +1073,11 @@ export function tint(color: string, base = '#1c1c1c', amount = 0.07): string {
 export let RUN_ORANGE_MS = 10 * 60_000
 export let RUN_RED_MS = 15 * 60_000
 
+// The theme's face as an SVG attribute; its quotes made safe for one.
+export function face(): string {
+  return `font-family="${R.font.replace(/["<>&]/g, ch => (ch === '"' ? "'" : ''))}"`
+}
+
 export function runtimeColor(ms: number): string {
   if (ms >= RUN_RED_MS) return R.red
   if (ms >= RUN_ORANGE_MS) return R.orange
@@ -970,6 +1087,7 @@ export function runtimeColor(ms: number): string {
 // A big figure, drawn larger than any text size a pane offers: the number in
 // its color, a unit after it in gray.
 export function bigNumberSvg(value: string, color: string, unit: string, unitColor: string, size = 40): { source: string; width: number; height: number } {
+  if (R.mono) return monoNumberSvg(value, color, unit, unitColor, size)
   const unitSize = Math.round(size * 0.45)
   // Room for each character, wide ones such as % and M counted wider, so nothing is clipped.
   const widthOf = (text: string, px: number) =>
@@ -980,7 +1098,7 @@ export function bigNumberSvg(value: string, color: string, unit: string, unitCol
   const width = pad + valueWidth + unitWidth + pad * 2
   const height = Math.ceil(size * 1.15)
   const base = Math.round(size * 0.92)
-  const font = 'font-family="-apple-system, system-ui, Segoe UI, sans-serif"'
+  const font = face()
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
     `<text x="${pad}" y="${base}" ${font} font-size="${size}" font-weight="700" fill="${color}">${value}</text>` +
@@ -989,11 +1107,35 @@ export function bigNumberSvg(value: string, color: string, unit: string, unitCol
   return { source, width, height }
 }
 
+// The monospaced themes' figure: light digits, then a small upper-case unit or
+// a "/ 100%" denominator on the same baseline. Every glyph takes 0.61em.
+function monoNumberSvg(value: string, color: string, unit: string, unitColor: string, size: number): { source: string; width: number; height: number } {
+  const shownUnit = unit === '%' ? '/ 100%' : unit.toUpperCase()
+  const unitSize = Math.round(size * 0.36)
+  const valueWidth = Math.ceil(value.length * (0.61 - 0.02) * size)
+  const gap = Math.round(size * 0.22)
+  const unitWidth = shownUnit === '' ? 0 : Math.ceil(shownUnit.length * (0.61 + 0.06) * unitSize) + gap
+  const pad = Math.round(size * 0.08)
+  const width = pad + valueWidth + unitWidth + pad * 2
+  const height = Math.ceil(size * 1.06)
+  const base = Math.round(size * 0.86)
+  const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  const font = face()
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    `<text x="${pad}" y="${base}" ${font} font-size="${size}" font-weight="400" letter-spacing="${(-0.02 * size).toFixed(2)}" fill="${color}">${escape(value)}</text>` +
+    (shownUnit === '' ? '' : `<text x="${pad + valueWidth + gap}" y="${base}" ${font} font-size="${unitSize}" font-weight="400" letter-spacing="${(0.06 * unitSize).toFixed(2)}" fill="${unitColor}">${escape(shownUnit)}</text>`) +
+    `</svg>`
+  return { source, width, height }
+}
+
 // A session's name, drawn big: up to two lines of about 18 characters, broken
 // at spaces, the second cut short with an ellipsis if it still runs on.
 export function titleSvg(title: string, color: string, size = 44): { source: string; width: number; height: number; lines: string[] } {
-  const per = 18
-  const words = title.trim().split(/\s+/)
+  // A monospaced theme sets the name in capitals, a little smaller, at a regular weight.
+  if (R.mono) size = Math.min(size, 40)
+  const per = R.mono ? 16 : 18
+  const words = (R.mono ? title.toUpperCase() : title).trim().split(/\s+/)
   const lines: string[] = ['']
   for (const word of words) {
     const line = lines[lines.length - 1] ?? ''
@@ -1004,10 +1146,10 @@ export function titleSvg(title: string, color: string, size = 44): { source: str
   if (lines.length > 2) lines.splice(1, lines.length - 1, lines.slice(1).join(' '))
   const shown = lines.slice(0, 2).map(line => (line.length > per + 2 ? `${line.slice(0, per)}…` : line))
   const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const lineHeight = Math.round(size * 1.18)
-  const width = Math.ceil(Math.max(...shown.map(line => line.length)) * size * 0.56) + 8
+  const lineHeight = Math.round(size * (R.mono ? 1.08 : 1.18))
+  const width = Math.ceil(Math.max(...shown.map(line => line.length)) * size * (R.mono ? 0.63 : 0.56)) + 8
   const height = lineHeight * shown.length + Math.round(size * 0.2)
-  const font = 'font-family="-apple-system, system-ui, Segoe UI, sans-serif" font-weight="700"'
+  const font = R.mono ? `${face()} font-weight="400" letter-spacing="${(0.02 * size).toFixed(2)}"` : `${face()} font-weight="700"`
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
     shown.map((line, i) => `<text x="2" y="${Math.round(size * 0.95) + i * lineHeight}" ${font} font-size="${size}" fill="${color}">${escape(line)}</text>`).join('') +
@@ -1074,12 +1216,15 @@ async function tick($: Engine): Promise<void> {
 }
 
 export const register: Register = (on, options) => {
+  OPTIONS = options
+  picked = undefined
   configure(options)
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
 
-    await $.command.register({ name: 'super-pinned', description: 'Open the Super Pinned dashboard' })
+    await $.command.register({ name: 'super-pinned', description: 'Open the Super Pinned dashboard; "theme <name>" switches its look' })
+    await followTheme($)
     if (CFG.openOnStart) void $.ui.open({ id: PANE, title: TITLE, backgroundColor: R.void })
 
     if (!started) {
@@ -1098,7 +1243,27 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  on('command.run', { command: 'super-pinned' }, async $ => {
+  on('command.run', { command: 'super-pinned' }, async ($, e) => {
+    const [word, name] = e.args.trim().toLowerCase().split(/\s+/)
+    if (word === 'theme' || word === 'themes') {
+      const looks = LOOKS()
+      if (name === undefined || name === '') {
+        return { text: `Looks: ${looks.join(', ')}, or "default" for your settings' own. Now: ${picked ?? 'your settings'}. Pick one with /super-pinned theme <name>.` }
+      }
+      if (name === 'default') {
+        await $.store.delete(STORE_THEME)
+      } else if (looks.includes(name)) {
+        await $.store.set(STORE_THEME, name)
+      } else {
+        return { text: `No look called "${name}". Looks: ${looks.join(', ')}, or default.` }
+      }
+      await followTheme($)
+      const at = await $.clock.now()
+      await update($, now, () => at)
+      // Opening again repaints the pane's own background in the new look.
+      await $.ui.open({ id: PANE, title: TITLE, backgroundColor: R.void })
+      return { text: name === 'default' ? 'Back to the look in your settings, in every session.' : `Switched to ${name}, in every session.` }
+    }
     await $.ui.open({ id: PANE, title: TITLE, backgroundColor: R.void })
     void refresh($).then(() => refreshPrs($))
 
@@ -1571,10 +1736,11 @@ export const register: Register = (on, options) => {
         </Box>
       )
       const isWaiting = card.state === 'needs_input'
-      const statusGround = isWaiting ? tint(R.amber, R.inset, 0.06) : R.inset
+      const statusGround = isWaiting ? tint(R.amber, R.hero, 0.06) : R.hero
       // A tag chip: short words on a 14% wash of their own color.
-      const chip = (key: string, text: string, color: string, wash: string = color) => (
-        <Text key={key} color={color} backgroundColor={tint(wash, statusGround, 0.14)} size="footnote" weight="semibold">
+      // Chips sit on the branch strip unless a base is given (the status chip's is its tile).
+      const chip = (key: string, text: string, color: string, wash: string = color, base: string = R.alt) => (
+        <Text key={key} color={color} backgroundColor={tint(wash, base, 0.14)} size="footnote" weight="semibold">
           {` ${text} `}
         </Text>
       )
@@ -1635,8 +1801,8 @@ export const register: Register = (on, options) => {
               <Box flexDirection="column" gap="xs">
                 <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap="sm">
                   <Box flexDirection="row" gap="xs" alignItems="center">
-                    {chip('status', `● ${statusText}`, pill ?? c.color)}
-                    <Text color={R.muted} size="footnote" tabular>
+                    {chip('status', `● ${statusText}`, pill ?? c.color, pill ?? c.color, statusGround)}
+                    <Text color={R.heroMuted} size="footnote" tabular>
                       {timing(card)}
                     </Text>
                   </Box>
@@ -1644,11 +1810,11 @@ export const register: Register = (on, options) => {
                 </Box>
                 {Svg !== undefined ? (
                   (() => {
-                    const t = titleSvg(card.title, R.text)
+                    const t = titleSvg(card.title, R.heroText)
                     return <Svg source={t.source} alt={card.title} width={t.width} height={t.height} />
                   })()
                 ) : (
-                  <Text color={R.text} weight="bold" size="title" wrap="truncate-end">
+                  <Text color={R.heroText} weight="bold" size="title" wrap="truncate-end">
                     {card.title}
                   </Text>
                 )}
@@ -1706,9 +1872,10 @@ export const register: Register = (on, options) => {
               'tags',
               '100%',
               <Box flexDirection="row" gap="xs" flexWrap="wrap" rowGap="xs" alignItems="center">
-                {d && d.branch !== '' && d.branch !== 'HEAD' && chip('branch', d.branch, R.sub, R.text)}
+                {d && d.branch !== '' && d.branch !== 'HEAD' && chip('branch', d.branch, R.altText, R.altText)}
                 {prChips}
               </Box>,
+              R.alt,
             )}
         </Box>
       )

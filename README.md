@@ -23,14 +23,14 @@ Install and set up the Claude Sidebar dashboard from github.com/noah-getpie/Clau
 
 1. Check what it uses: whether Python 3 runs (on macOS `/usr/bin/python3 --version`, on Windows `py -3 --version`), and whether the gh command is installed and signed in (run `gh auth status`). Tell me in one line what's missing. Neither is required: without python3 there are no token, context or helper stats, and without gh no pull-request details.
 2. Ask me three questions, one at a time, each with its default first:
-   - Color scheme: ember (default), ocean, forest, sunset, neon or mono.
+   - Look: ember (default), ocean, forest, sunset, neon or mono, which color the panel on black; or a full theme: slate (charcoal, a slate tile, monospaced figures), ember-glass (charcoal with tangerine and teal) or coral-flow (black with a coral heat ramp).
    - How many session cards to show: 3 (default), anywhere from 1 to 6.
    - Export a snapshot for a phone widget to iCloud Drive: no (default) or yes. On Windows this needs iCloud for Windows with iCloud Drive turned on.
 3. Install it with my answers by running this in a shell, filling in the three values:
    claude plugin install super-pinned --marketplace noah-getpie/ClaudeSidebar --config colorScheme=<scheme> --config sessionCards=<number> --config exportToICloud=<true or false>
    If cloning fails (for example, no GitHub SSH key), run it again with --marketplace https://github.com/noah-getpie/ClaudeSidebar.git instead.
 4. Run `claude plugin list` and confirm that super-pinned@claude-sidebar is listed and enabled. If it isn't, show me the error.
-5. Tell me to start a new session, or restart Claude Code, to see the Running panel beside the chat, and that /super-pinned opens it again if I close it.
+5. Tell me to start a new session, or restart Claude Code, to see the Running panel beside the chat, that /super-pinned opens it again if I close it, and that /super-pinned theme <name> switches its look at any time.
 ```
 
 Prefer a shell? One line installs it with the default settings:
@@ -103,13 +103,33 @@ At the top of the panel:
 
 ---
 
+## Themes
+
+<p align="center">
+  <img src="docs/images/themes.png" alt="Three full themes side by side. Slate: charcoal cards, a deep slate-blue title tile, cream monospaced figures with small denominators, thin bars and a ring gauge. Ember Glass: charcoal cards, an ember-brown title tile, tangerine output and teal context. Coral Flow: black with gray cards, a rust title tile, and run times that warm from peach to ember" width="760">
+</p>
+
+Three full themes change the surfaces too, not only the accents:
+
+- **`slate`**: quiet charcoal, a deep slate tile, cream figures in a monospaced face with small denominators (`24 / 100%`), thin bars and a ring for run time. Muted coral, sand and sage carry the statuses.
+- **`ember-glass`**: charcoal cards and an ember tile; tangerine output, teal context, and green, orange and red run times.
+- **`coral-flow`**: black and gray with a rust tile; run time warms from peach to coral to ember as it ages, with periwinkle context.
+
+Switch at any time, in every open session at once, with no restart:
+
+```text
+/super-pinned theme slate
+```
+
+`/super-pinned theme` lists every look, and `/super-pinned theme default` goes back to the one in your settings. Every word in every theme reads at 4.5:1 or better on the surface it sits on.
+
 ## Color schemes
 
 <p align="center">
   <img src="docs/images/color-schemes.png" alt="Six color schemes, each shown as fresh, warm and hot run-time gauges plus context and tool-call colors: ember, ocean, forest, sunset, neon and mono" width="620">
 </p>
 
-Pick one in the settings: `ember` (the default), `ocean`, `forest`, `sunset`, `neon` or `mono`. Every color reads at 4.5:1 or better on the panel's card grays. Any single color can be overridden with a hex value.
+Pick one in the settings, or with `/super-pinned theme <name>`: `ember` (the default), `ocean`, `forest`, `sunset`, `neon` or `mono`. Every color reads at 4.5:1 or better on the panel's card grays. Any single color can be overridden with a hex value.
 
 <details>
 <summary><b>Every scheme's colors</b></summary>

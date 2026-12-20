@@ -1,6 +1,6 @@
 {
   "name": "super-pinned",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "description": "A Running dashboard beside the chat: your sessions, their helper agents with live run-time gauges, token use, context, PRs and plan usage limits.",
   "author": {
     "name": "noah-getpie"
@@ -19,14 +19,17 @@
     "colorScheme": {
       "type": "string",
       "title": "Color scheme",
-      "description": "The panel's colors: ember (green, orange, red), ocean, forest, sunset, neon or mono. Any color below, if set, overrides its part of the scheme.",
+      "description": "The panel's look. Color schemes, on black: ember (green, orange, red), ocean, forest, sunset, neon or mono. Full themes, with their own surfaces: slate (charcoal, a slate tile, monospaced figures), ember-glass (charcoal with tangerine and teal) or coral-flow (black with a coral heat ramp). Any color below, if set, overrides its part.",
       "options": [
         "ember",
         "ocean",
         "forest",
         "sunset",
         "neon",
-        "mono"
+        "mono",
+        "slate",
+        "ember-glass",
+        "coral-flow"
       ],
       "default": "ember"
     },
