@@ -318,6 +318,9 @@ def step_of(block):
         v = inp.get(key)
         if isinstance(v, str) and v.strip():
             v = v.strip().splitlines()[0]
+            if key == 'command':
+                # Skip a leading change of folder: show the command that does the work.
+                v = re.sub(r'^\s*cd\s+("[^"]*"|\'[^\']*\'|\S+)\s*(&&|;)\s*', '', v)
             if key in ('file_path', 'path'):
                 v = os.path.basename(v.rstrip('/\\')) or v
             return (name + ' \u00b7 ' + v)[:90]
@@ -337,8 +340,8 @@ def scan(path):
     st = os.stat(path)
     c = cache.get(path)
     # A new cache version reads the log again from the top, once.
-    if not c or c.get('off', 0) > st.st_size or c.get('v') != 3:
-        c = {'v': 3, 'off': 0, 'last': '', 'days': {}, 'hours': {}, 'total': zero(), 'ctx': 0, 'maxctx': 0,
+    if not c or c.get('off', 0) > st.st_size or c.get('v') != 4:
+        c = {'v': 4, 'off': 0, 'last': '', 'days': {}, 'hours': {}, 'total': zero(), 'ctx': 0, 'maxctx': 0,
              'model': '', 'branch': '', 'task': '', 'now': ''}
     if st.st_size > c['off']:
         with open(path, 'rb') as f:
@@ -422,9 +425,12 @@ def log_id(sid, pid, folder):
                 # (--args-from-env), so read the command line with the environment.
                 args = subprocess.run(['/bin/ps', 'eww', '-o', 'command=', '-p', pid], capture_output=True,
                                       text=True, timeout=5).stdout
-            m = re.search(r'--(?:resume|session-id)[= ]"?([0-9a-fA-F-]{36})', args or '')
-            if m and os.path.exists(os.path.join(folder, m.group(1) + '.jsonl')):
-                return m.group(1)
+            # --session-id names the log a session writes; a forked session also
+            # carries --resume, naming the log it was copied from. Prefer the first.
+            for flag in ('session-id', 'resume'):
+                m = re.search(r'--' + flag + r'[= ]"?([0-9a-fA-F-]{36})', args or '')
+                if m and os.path.exists(os.path.join(folder, m.group(1) + '.jsonl')):
+                    return m.group(1)
         except Exception:
             pass
     raw = sid[6:] if sid.startswith('local_') else sid

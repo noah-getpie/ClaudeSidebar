@@ -55,6 +55,10 @@ Sessions waiting for your answer get an amber **NEEDS YOU** alert at the top of 
 
 ### 2. Each session, at a glance
 
+<p align="center">
+  <img src="docs/images/busy-session.png" alt="A busy session: the overview and usage limits, then a running session called Onboarding Flow with context 24%, 163K output tokens today, 326 tool calls, 4 helpers running, its helper rows with their latest steps and run times, and its branch and PR along the bottom" width="620">
+</p>
+
 Each active session is a dark card made of smaller widgets:
 - **Status:** a `● Running` or `● Needs you` chip and the session's name in big type.
 - **Context:** how full the context window is, as a big number with a bar.
